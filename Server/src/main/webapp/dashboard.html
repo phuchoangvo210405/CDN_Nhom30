@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard — CDN Nhóm 30</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <header class="topbar">
+        <div>
+            <strong>CDN Nhóm 30</strong> — Giám sát &amp; Phân phối nội dung Realtime
+        </div>
+        <div class="topbar-right">
+            <span id="wsBadge" class="badge badge-offline">WS: Đang kết nối...</span>
+            <span id="userInfo">...</span>
+            <button id="logoutBtn" class="btn-secondary">Đăng xuất</button>
+        </div>
+    </header>
+
+    <main class="container">
+        <!-- TODO (Khánh): Mở rộng giao diện Bootstrap 5 + KPI Cards + biểu đồ Chart.js -->
+        <section class="card">
+            <h2>1. Trạng thái Edge Nodes (Realtime qua UDP + WebSocket)</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Tên Node</th>
+                        <th>Khu vực</th>
+                        <th>Trạng thái</th>
+                        <th>CPU (%)</th>
+                        <th>RAM (%)</th>
+                        <th>Bandwidth (Mbps)</th>
+                        <th>Latency (ms)</th>
+                    </tr>
+                </thead>
+                <tbody id="nodesBody">
+                    <tr><td colspan="8">Đang tải dữ liệu...</td></tr>
+                </tbody>
+            </table>
+        </section>
+
+        <section id="uploadSection" class="card">
+            <h2>2. Upload &amp; Phân phối nội dung (Origin → Edge Nodes)</h2>
+            <form id="uploadForm" class="inline-form">
+                <input type="file" name="file" required>
+                <label><input type="checkbox" name="isDynamic" value="true"> Nội dung động</label>
+                <input type="number" name="ttlSeconds" value="300" min="5" placeholder="TTL (giây)">
+                <button type="submit">Upload lên Origin</button>
+            </form>
+            <p id="uploadMsg" class="muted"></p>
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Tên file</th>
+                        <th>Phiên bản</th>
+                        <th>Loại</th>
+                        <th>SHA-256</th>
+                        <th>Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody id="contentsBody"></tbody>
+            </table>
+        </section>
+
+        <section class="card">
+            <h2>3. Cảnh báo sự cố Realtime</h2>
+            <ul id="alertsList" class="alerts-list"></ul>
+        </section>
+    </main>
+
+    <script src="js/ws-client.js"></script>
+</body>
+</html>

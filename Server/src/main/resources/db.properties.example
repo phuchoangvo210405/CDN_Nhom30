@@ -1,0 +1,16 @@
+# Copy file này thành db.properties và chỉnh lại đúng thông số máy của bạn
+# Lưu ý WampServer: kiểm tra xem MySQL chạy ở cổng 3306 hay 3307
+db.host=localhost
+db.port=3306
+db.name=QuanLyCDN
+db.user=root
+db.password=
+db.pool.max=15
+
+# Thư mục lưu file gốc (Origin Storage)
+origin.storage.dir=origin_storage
+
+# Cổng mạng của Control Server
+network.udp.port=9001
+network.tcp.port=9002
+network.heartbeat.timeout.seconds=6

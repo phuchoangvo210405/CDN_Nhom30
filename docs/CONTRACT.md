@@ -1,0 +1,125 @@
+# Hợp đồng giao tiếp hệ thống (CDN_Nhom30)
+
+Tài liệu này chốt chung toàn bộ **REST API**, **WebSocket Event**, và **Giao thức UDP/TCP** để Phúc, Khôi và Khánh làm song song không bị lệch định dạng dữ liệu.
+
+---
+
+## 1. Cấu hình Cổng (Ports)
+| Dịch vụ | Giao thức | Cổng mặc định | Mô tả |
+| --- | --- | :---: | --- |
+| Tomcat Web / REST / WebSocket | HTTP / WS | `8080` | Context path: `/Server` |
+| Heartbeat Server | UDP | `9001` | Nhận nhịp tim + thông số CPU/RAM/BW/Latency từ EdgeNode mỗi 2 giây |
+| Content Distribution Server | TCP | `9002` | Kết nối đồng bộ file (GZIP + SHA-256) từ Server xuống EdgeNode |
+
+---
+
+## 2. REST API (Phúc xây dựng — Khánh gọi từ Dashboard)
+Mọi API dưới `/api/*` (trừ `/api/auth/login`) đều yêu cầu đã đăng nhập (`HttpSession`).
+- Chưa đăng nhập → HTTP `401` `{"success": false, "message": "Chưa đăng nhập"}`
+- Không đủ quyền → HTTP `403` `{"success": false, "message": "Không có quyền thực hiện"}`
+
+### 2.1. Xác thực & Phân quyền (`AuthServlet`)
+- `POST /api/auth/login`
+  - Request JSON: `{"username": "admin", "password": "123456"}`
+  - Response `200`: `{"success": true, "data": {"userId": 1, "username": "admin", "fullName": "Võ Hoàng Phúc", "role": "ADMIN"}}`
+- `POST /api/auth/logout` → Hủy session
+- `GET /api/auth/me` → Lấy thông tin người dùng đang đăng nhập
+
+### 2.2. Quản lý Edge Node (`NodeServlet`)
+- `GET /api/nodes` (`ADMIN`, `OPERATOR`, `VIEWER`) → Danh sách tất cả Edge Node kèm `regionCode`, `status`, `lastHeartbeat`, và thông số metric mới nhất.
+- `POST /api/nodes` (`ADMIN`) → Thêm Edge Node mới:
+  - Request JSON: `{"nodeName": "Edge-DN-01", "ipAddress": "127.0.0.1", "port": 9104, "regionId": 1}`
+- `DELETE /api/nodes?id=4` (`ADMIN`) → Xóa Edge Node
+
+### 2.3. Quản lý & Phân phối nội dung (`ContentServlet`)
+- `GET /api/contents` (`ADMIN`, `OPERATOR`, `VIEWER`) → Danh sách nội dung trên Origin + trạng thái đồng bộ ở các node.
+- `POST /api/contents/upload` (`ADMIN`, `OPERATOR`) — `multipart/form-data`
+  - Fields: `file` (File), `isDynamic` (`true`/`false`), `ttlSeconds` (int, mặc định `300`)
+  - Tự động lưu file vào `origin_storage/`, tính `checksumSha256`, tăng `version` nếu trùng tên file.
+- `POST /api/contents/distribute` (`ADMIN`, `OPERATOR`)
+  - Request JSON: `{"contentId": 1}`
+  - Đánh dấu `PENDING` trong `node_cache` cho các node `ONLINE` và đẩy bất đồng bộ qua `TcpContentServer`.
+
+### 2.4. Cảnh báo (`AlertServlet`)
+- `GET /api/alerts` (`ADMIN`, `OPERATOR`, `VIEWER`) → Danh sách cảnh báo mới nhất (mặc định 50 dòng).
+- `POST /api/alerts/resolve` (`ADMIN`, `OPERATOR`)
+  - Request JSON: `{"alertId": 5}` → Đánh dấu đã xử lý (`is_resolved = 1`).
+
+### 2.5. Báo cáo & Phân tích lưu lượng (`ReportServlet`)
+- `GET /api/reports/summary` (`ADMIN`, `OPERATOR`, `VIEWER`)
+  - Response JSON:
+    ```json
+    {
+      "success": true,
+      "data": {
+        "totalRequests": 120,
+        "cacheHits": 96,
+        "cacheMisses": 24,
+        "hitRatePercent": 80.0,
+        "totalBytesSent": 52428800,
+        "avgHitLatencyMs": 14.5,
+        "avgMissLatencyMs": 88.2,
+        "topContents": [
+          {"contentId": 1, "fileName": "banner.jpg", "requestCount": 45, "bytesSent": 10485760}
+        ]
+      }
+    }
+    ```
+
+---
+
+## 3. WebSocket Realtime (Khánh xây dựng — Khôi & Phúc gọi `broadcast`)
+- **URL:** `ws://localhost:8080/Server/ws/cdn`
+- **Cấu trúc bản tin JSON thống nhất:**
+  ```json
+  {
+    "type": "METRIC_UPDATE | SYNC_STATUS | ALERT | NODE_STATUS",
+    "timestamp": 1734840600000,
+    "data": {}
+  }
+  ```
+- **Các loại `type`:**
+  1. `METRIC_UPDATE`: `{"nodeId": 1, "nodeName": "Edge-HCM-01", "status": "ONLINE", "cpu": 42.5, "ram": 61.0, "bandwidth": 120.4, "latency": 18}`
+  2. `SYNC_STATUS`: `{"nodeId": 1, "contentId": 2, "fileName": "video.mp4", "cacheStatus": "SYNCED"}`
+  3. `ALERT`: `{"alertId": 10, "nodeId": 2, "nodeName": "Edge-HN-01", "severity": "CRITICAL", "message": "Node mất kết nối quá 6 giây"}`
+  4. `NODE_STATUS`: `{"nodeId": 2, "status": "OFFLINE"}`
+
+---
+
+## 4. Giao thức Mạng (Khôi xây dựng — Tích hợp với DAO của Phúc)
+
+### 4.1. UDP Heartbeat (Port `9001`)
+EdgeNode gửi Datagram UTF-8 JSON mỗi **2 giây**:
+```json
+{
+  "nodeId": 1,
+  "cpu": 42.5,
+  "ram": 61.0,
+  "bandwidth": 120.4,
+  "latency": 18,
+  "timestamp": 1734840600000
+}
+```
+Khi `UdpHeartbeatServer` nhận gói:
+1. Gọi `NodeDAO.updateHeartbeat(nodeId)` → đặt `status = 'ONLINE'`, `last_heartbeat = NOW()`.
+2. Gọi `MetricDAO.insert(...)` → lưu vào bảng `metrics`.
+3. Gọi `CdnWebSocketEndpoint.broadcast("METRIC_UPDATE", payload)`.
+
+### 4.2. Phát hiện Node lỗi (`NodeHealthChecker`)
+- Chạy định kỳ mỗi **3 giây** bằng `ScheduledExecutorService`.
+- Gọi `NodeDAO.findTimedOutOnlineNodes(6)` (quá 6 giây không có heartbeat).
+- Với mỗi node bị timeout:
+  1. `NodeDAO.updateStatus(nodeId, "OFFLINE")`
+  2. `AlertDAO.insert(nodeId, "CRITICAL", "Node mất kết nối quá 6 giây")`
+  3. `CdnWebSocketEndpoint.broadcast("ALERT", ...)` và `broadcast("NODE_STATUS", ...)`
+
+### 4.3. TCP Phân phối nội dung (Port `9002`)
+1. Khi EdgeNode khởi động, mở TCP Socket kết nối tới `Server:9002` và gửi dòng đăng ký: `REGISTER <nodeId>\n`.
+2. Khi Server phân phối file (`TcpContentServer.distributeContent(content, file)`):
+   - Gửi header JSON (1 dòng kết thúc bằng `\n`):
+     `{"contentId": 1, "fileName": "demo.txt", "checksumSha256": "...", "isDynamic": false, "ttlSeconds": 300, "version": 1, "compressedLength": 1234}`
+   - Gửi tiếp luồng byte file đã nén bằng `GZIPOutputStream` (buffer 8KB–16KB).
+3. EdgeNode giải nén bằng `GZIPInputStream`, lưu vào thư mục `edge_cache/node_<id>/`, tính lại SHA-256:
+   - Khớp → gửi phản hồi `ACK <contentId> SYNCED\n`
+   - Lỗi → gửi phản hồi `ACK <contentId> FAILED\n`
+4. Server cập nhật `NodeCacheDAO.upsertStatus(...)` và gọi `CdnWebSocketEndpoint.broadcast("SYNC_STATUS", ...)`.

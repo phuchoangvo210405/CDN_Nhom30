@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Đăng nhập — CDN Nhóm 30</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="auth-page">
+    <div class="auth-card">
+        <h1>CDN Nhóm 30</h1>
+        <p class="muted">Hệ thống Quản lý &amp; Giám sát CDN Thời Gian Thực (CMP180)</p>
+        <form id="loginForm">
+            <label for="username">Tài khoản</label>
+            <input id="username" type="text" placeholder="admin / operator / viewer" required>
+
+            <label for="password">Mật khẩu</label>
+            <input id="password" type="password" placeholder="123456" required>
+
+            <button type="submit">Đăng nhập</button>
+            <p id="errorMsg" class="error"></p>
+        </form>
+    </div>
+
+    <script>
+        document.getElementById("loginForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const errorMsg = document.getElementById("errorMsg");
+            errorMsg.textContent = "";
+
+            const username = document.getElementById("username").value.trim();
+            const password = document.getElementById("password").value;
+
+            try {
+                const res = await fetch("api/auth/login", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ username, password })
+                });
+                const json = await res.json();
+                if (res.ok && json.success) {
+                    window.location.href = "dashboard.html";
+                } else {
+                    errorMsg.textContent = json.message || "Đăng nhập thất bại";
+                }
+            } catch (err) {
+                errorMsg.textContent = "Không kết nối được tới Server";
+            }
+        });
+    </script>
+</body>
+</html>
