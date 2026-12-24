@@ -86,8 +86,10 @@ public class ContentReceiver {
     }
 
     private boolean decompressAndVerify(FileHeader header, byte[] compressed) throws Exception {
-        Path safeTarget = cacheDir.resolve(Path.of(header.fileName).getFileName().toString());
+        String safeFileName = Path.of(header.fileName).getFileName().toString();
+        Path safeTarget = cacheDir.resolve(safeFileName);
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        long totalBytes = 0;
 
         try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(compressed));
              OutputStream fos = Files.newOutputStream(safeTarget)) {
@@ -96,6 +98,7 @@ public class ContentReceiver {
             while ((len = gzip.read(buffer)) != -1) {
                 fos.write(buffer, 0, len);
                 digest.update(buffer, 0, len);
+                totalBytes += len;
             }
         }
 
@@ -103,7 +106,31 @@ public class ContentReceiver {
         for (byte b : digest.digest()) {
             actualHex.append(String.format("%02x", b));
         }
-        return actualHex.toString().equalsIgnoreCase(header.checksumSha256);
+        boolean valid = actualHex.toString().equalsIgnoreCase(header.checksumSha256);
+        if (valid) {
+            saveCacheMetadata(safeFileName, header, totalBytes);
+        }
+        return valid;
+    }
+
+    private void saveCacheMetadata(String safeFileName, FileHeader header, long fileSize) throws IOException {
+        long now = System.currentTimeMillis();
+        long expiresAt = (header.isDynamic && header.ttlSeconds > 0)
+                ? now + header.ttlSeconds * 1000L
+                : 0L;
+
+        CacheMetadata meta = new CacheMetadata();
+        meta.contentId = header.contentId;
+        meta.fileName = safeFileName;
+        meta.isDynamic = header.isDynamic;
+        meta.ttlSeconds = header.ttlSeconds;
+        meta.version = header.version;
+        meta.fileSize = fileSize;
+        meta.syncedAt = now;
+        meta.expiresAt = expiresAt;
+
+        Path metaFile = cacheDir.resolve(safeFileName + ".meta");
+        Files.writeString(metaFile, gson.toJson(meta), StandardCharsets.UTF_8);
     }
 
     private String readLineUtf8(DataInputStream dis) throws IOException {
@@ -138,5 +165,16 @@ public class ContentReceiver {
         int ttlSeconds;
         int version;
         int compressedLength;
+    }
+
+    public static class CacheMetadata {
+        public int contentId;
+        public String fileName;
+        public boolean isDynamic;
+        public int ttlSeconds;
+        public int version;
+        public long fileSize;
+        public long syncedAt;
+        public long expiresAt;
     }
 }
