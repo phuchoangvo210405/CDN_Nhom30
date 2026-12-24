@@ -6,15 +6,20 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Chương trình mô phỏng 1 máy chủ biên CDN (Edge Node).
  * Phụ trách chính: Võ Nguyễn Đăng Khôi.
  *
- * Cách chạy nhiều node cùng lúc:
- *   Node 1: args = 1 Edge-HCM-01 127.0.0.1
- *   Node 2: args = 2 Edge-HN-01  127.0.0.1
- *   Node 3: args = 3 Edge-SG-01  127.0.0.1
+ * Cách chạy:
+ *   - Chế độ dữ liệu ảo (test 1 máy, mặc định):
+ *       1 Edge-HCM-01 127.0.0.1
+ *       2 Edge-HN-01  127.0.0.1
+ *       3 Edge-SG-01  127.0.0.1
+ *   - Chế độ dữ liệu thật (demo nhiều máy trong LAN, thêm --real):
+ *       1 Edge-HCM-01 192.168.1.10 --real
  */
 public class EdgeNodeApp {
 
@@ -23,22 +28,36 @@ public class EdgeNodeApp {
         System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
         System.setErr(new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8));
 
-        int nodeId = args.length > 0 ? Integer.parseInt(args[0]) : 1;
-        String nodeName = args.length > 1 ? args[1] : ("Edge-Node-" + nodeId);
-        String serverHost = args.length > 2 ? args[2] : "127.0.0.1";
-        int udpPort = args.length > 3 ? Integer.parseInt(args[3]) : 9001;
-        int tcpPort = args.length > 4 ? Integer.parseInt(args[4]) : 9002;
+        boolean realMetricsMode = false;
+        List<String> positional = new ArrayList<>();
+        for (String arg : args) {
+            if ("--real".equalsIgnoreCase(arg) || "real".equalsIgnoreCase(arg)) {
+                realMetricsMode = true;
+            } else if ("--sim".equalsIgnoreCase(arg) || "sim".equalsIgnoreCase(arg)) {
+                realMetricsMode = false;
+            } else {
+                positional.add(arg);
+            }
+        }
+
+        int nodeId = positional.size() > 0 ? Integer.parseInt(positional.get(0)) : 1;
+        String nodeName = positional.size() > 1 ? positional.get(1) : ("Edge-Node-" + nodeId);
+        String serverHost = positional.size() > 2 ? positional.get(2) : "127.0.0.1";
+        int udpPort = positional.size() > 3 ? Integer.parseInt(positional.get(3)) : 9001;
+        int tcpPort = positional.size() > 4 ? Integer.parseInt(positional.get(4)) : 9002;
 
         Path cacheDir = Paths.get("edge_cache", "node_" + nodeId).toAbsolutePath();
 
         System.out.println("====================================================");
         System.out.println(" Khởi chạy EdgeNode #" + nodeId + " (" + nodeName + ")");
         System.out.println(" Control Server : " + serverHost + " (UDP:" + udpPort + ", TCP:" + tcpPort + ")");
+        System.out.println(" Chế độ Metric  : " + (realMetricsMode ? "REAL (CPU/RAM/Latency/BW thật)" : "SIMULATED (Dữ liệu ảo để test)"));
         System.out.println(" Thư mục Cache  : " + cacheDir);
         System.out.println("====================================================");
 
-        HeartbeatSender heartbeatSender = new HeartbeatSender(nodeId, serverHost, udpPort);
         ContentReceiver contentReceiver = new ContentReceiver(nodeId, serverHost, tcpPort, cacheDir);
+        HeartbeatSender heartbeatSender = new HeartbeatSender(
+                nodeId, serverHost, udpPort, realMetricsMode, contentReceiver::getAndResetReceivedBytes);
 
         heartbeatSender.start();
         contentReceiver.start();

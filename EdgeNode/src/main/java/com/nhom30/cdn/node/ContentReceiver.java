@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -26,6 +27,7 @@ public class ContentReceiver {
     private final int tcpPort;
     private final Path cacheDir;
     private final Gson gson = new Gson();
+    private final AtomicLong receivedBytesCounter = new AtomicLong(0);
 
     private volatile boolean running;
     private Socket socket;
@@ -63,6 +65,7 @@ public class ContentReceiver {
                     FileHeader header = gson.fromJson(headerLine, FileHeader.class);
                     byte[] compressed = new byte[header.compressedLength];
                     dis.readFully(compressed);
+                    receivedBytesCounter.addAndGet(compressed.length);
 
                     boolean valid = decompressAndVerify(header, compressed);
                     String ack = "ACK " + header.contentId + " " + (valid ? "SYNCED" : "FAILED") + "\n";
@@ -145,6 +148,10 @@ public class ContentReceiver {
             }
         }
         return baos.size() > 0 ? baos.toString(StandardCharsets.UTF_8).trim() : null;
+    }
+
+    public long getAndResetReceivedBytes() {
+        return receivedBytesCounter.getAndSet(0);
     }
 
     public void stop() {
