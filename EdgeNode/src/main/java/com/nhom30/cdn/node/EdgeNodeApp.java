@@ -42,15 +42,21 @@ public class EdgeNodeApp {
 
         int nodeId = positional.size() > 0 ? Integer.parseInt(positional.get(0)) : 1;
         String nodeName = positional.size() > 1 ? positional.get(1) : ("Edge-Node-" + nodeId);
-        String serverHost = positional.size() > 2 ? positional.get(2) : "127.0.0.1";
         int udpPort = positional.size() > 3 ? Integer.parseInt(positional.get(3)) : 9001;
         int tcpPort = positional.size() > 4 ? Integer.parseInt(positional.get(4)) : 9002;
+
+        String rawHost = positional.size() > 2 ? positional.get(2).trim() : "";
+        boolean autoDiscovered = rawHost.isEmpty() || "auto".equalsIgnoreCase(rawHost);
+        String localLanIp = NetworkUtil.detectLocalLanIp();
+        String serverHost = autoDiscovered ? NetworkUtil.discoverServerIp(udpPort) : rawHost;
 
         Path cacheDir = Paths.get("edge_cache", "node_" + nodeId).toAbsolutePath();
 
         System.out.println("====================================================");
         System.out.println(" Khởi chạy EdgeNode #" + nodeId + " (" + nodeName + ")");
-        System.out.println(" Control Server : " + serverHost + " (UDP:" + udpPort + ", TCP:" + tcpPort + ")");
+        System.out.println(" IP máy hiện tại: " + localLanIp);
+        System.out.println(" Control Server : " + serverHost + " (UDP:" + udpPort + ", TCP:" + tcpPort + ")"
+                + (autoDiscovered ? " [Tự động phát hiện]" : ""));
         System.out.println(" Chế độ Metric  : " + (realMetricsMode ? "REAL (CPU/RAM/Latency/BW thật)" : "SIMULATED (Dữ liệu ảo để test)"));
         System.out.println(" Thư mục Cache  : " + cacheDir);
         System.out.println("====================================================");
