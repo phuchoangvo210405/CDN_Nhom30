@@ -110,6 +110,15 @@ public class ContentDAO {
         return content;
     }
 
+    public boolean delete(int contentId) throws SQLException {
+        String sql = "DELETE FROM contents WHERE content_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, contentId);
+            return ps.executeUpdate() > 0;
+        }
+    }
+
     private Content mapContent(ResultSet rs) throws SQLException {
         Content c = new Content();
         c.setContentId(rs.getInt("content_id"));

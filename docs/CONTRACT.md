@@ -25,11 +25,18 @@ Mọi API dưới `/api/*` (trừ `/api/auth/login`) đều yêu cầu đã đă
 - `POST /api/auth/logout` → Hủy session
 - `GET /api/auth/me` → Lấy thông tin người dùng đang đăng nhập
 
-### 2.2. Quản lý Edge Node (`NodeServlet`)
+### 2.2. Quản lý Khu vực & Edge Node (`RegionServlet`, `NodeServlet`)
+- `GET /api/regions` (`ADMIN`, `OPERATOR`, `VIEWER`) → Danh sách khu vực (`regionId`, `regionCode`, `regionName`, `country`) dùng cho form Thêm Node.
 - `GET /api/nodes` (`ADMIN`, `OPERATOR`, `VIEWER`) → Danh sách tất cả Edge Node kèm `regionCode`, `status`, `lastHeartbeat`, và thông số metric mới nhất.
 - `POST /api/nodes` (`ADMIN`) → Thêm Edge Node mới:
   - Request JSON: `{"nodeName": "Edge-DN-01", "ipAddress": "127.0.0.1", "port": 9104, "regionId": 1}`
 - `DELETE /api/nodes?id=4` (`ADMIN`) → Xóa Edge Node
+
+### 2.2b. Quản lý Tài khoản (`UserServlet` — chỉ `ADMIN`)
+- `GET /api/users` (`ADMIN`) → Danh sách tài khoản (ẩn `passwordHash`, kèm `roleName`).
+- `POST /api/users` (`ADMIN`) → Tạo tài khoản mới (tự băm BCrypt):
+  - Request JSON: `{"username": "op2", "password": "123456", "fullName": "Nguyễn Văn A", "role": "OPERATOR"}` (hỗ trợ truyền `roleId` hoặc `role`: `ADMIN`/`OPERATOR`/`VIEWER`).
+- `DELETE /api/users?id=4` (`ADMIN`) → Xóa tài khoản (chặn tự xóa tài khoản đang đăng nhập).
 
 ### 2.3. Quản lý & Phân phối nội dung (`ContentServlet`)
 - `GET /api/contents` (`ADMIN`, `OPERATOR`, `VIEWER`) → Danh sách nội dung trên Origin + trạng thái đồng bộ ở các node.
@@ -39,6 +46,8 @@ Mọi API dưới `/api/*` (trừ `/api/auth/login`) đều yêu cầu đã đă
 - `POST /api/contents/distribute` (`ADMIN`, `OPERATOR`)
   - Request JSON: `{"contentId": 1}`
   - Đánh dấu `PENDING` trong `node_cache` cho các node `ONLINE` và đẩy bất đồng bộ qua `TcpContentServer`.
+- `DELETE /api/contents?id=1` (hoặc `DELETE /api/contents/1`) (`ADMIN`, `OPERATOR`)
+  - Xóa metadata trong CSDL, xóa file vật lý trên `origin_storage/` và broadcast sự kiện `CONTENT_DELETED`.
 
 ### 2.4. Cảnh báo (`AlertServlet`)
 - `GET /api/alerts` (`ADMIN`, `OPERATOR`, `VIEWER`) → Danh sách cảnh báo mới nhất (mặc định 50 dòng).
@@ -66,6 +75,9 @@ Mọi API dưới `/api/*` (trừ `/api/auth/login`) đều yêu cầu đã đă
     }
     ```
 
+- `GET /api/reports/traffic-by-region` (`ADMIN`, `OPERATOR`, `VIEWER`) → Thống kê `totalRequests`, `cacheHits`, `cacheMisses`, `hitRatePercent`, `totalBytesSent`, `avgLatencyMs` theo từng khu vực (`VN-HCM`, `VN-HN`, `SG`).
+- `GET /api/reports/metrics?nodeId=1&limit=30` (`ADMIN`, `OPERATOR`, `VIEWER`) → Lịch sử N mẫu metric gần nhất của 1 node theo thứ tự thời gian tăng dần (dùng vẽ biểu đồ đường Chart.js).
+
 ---
 
 ## 3. WebSocket Realtime (Khánh xây dựng — Khôi & Phúc gọi `broadcast`)
@@ -73,7 +85,7 @@ Mọi API dưới `/api/*` (trừ `/api/auth/login`) đều yêu cầu đã đă
 - **Cấu trúc bản tin JSON thống nhất:**
   ```json
   {
-    "type": "METRIC_UPDATE | SYNC_STATUS | ALERT | NODE_STATUS | ACCESS_LOG",
+    "type": "METRIC_UPDATE | SYNC_STATUS | ALERT | NODE_STATUS | ACCESS_LOG | CONTENT_DELETED",
     "timestamp": 1734840600000,
     "data": {}
   }
@@ -84,6 +96,7 @@ Mọi API dưới `/api/*` (trừ `/api/auth/login`) đều yêu cầu đã đă
   3. `ALERT`: `{"alertId": 10, "nodeId": 2, "nodeName": "Edge-HN-01", "severity": "CRITICAL | WARNING", "message": "Node mất kết nối quá 6 giây"}`
   4. `NODE_STATUS`: `{"nodeId": 2, "status": "OFFLINE"}`
   5. `ACCESS_LOG`: `{"nodeId": 1, "contentId": 2, "clientIp": "192.168.1.45", "cacheHit": true, "responseTimeMs": 14, "bytesSent": 1048576}` (Dashboard lắng nghe để cập nhật biểu đồ HIT/MISS realtime)
+  6. `CONTENT_DELETED`: `{"contentId": 2, "fileName": "video.mp4"}`
 
 ---
 

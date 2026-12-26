@@ -82,4 +82,45 @@ public class AccessLogDAO {
         summary.put("topContents", topContents);
         return summary;
     }
+
+    /**
+     * Thống kê lưu lượng, tỷ lệ Cache HIT/MISS và độ trễ trung bình theo từng khu vực (regions).
+     */
+    public List<Map<String, Object>> getTrafficByRegion() throws SQLException {
+        String sql = "SELECT r.region_id, r.region_code, r.region_name, "
+                   + "       COUNT(a.log_id) AS total_requests, "
+                   + "       COALESCE(SUM(CASE WHEN a.cache_hit = 1 THEN 1 ELSE 0 END), 0) AS cache_hits, "
+                   + "       COALESCE(SUM(CASE WHEN a.cache_hit = 0 THEN 1 ELSE 0 END), 0) AS cache_misses, "
+                   + "       COALESCE(SUM(a.bytes_sent), 0) AS total_bytes, "
+                   + "       COALESCE(AVG(a.response_time_ms), 0) AS avg_latency_ms "
+                   + "FROM regions r "
+                   + "LEFT JOIN nodes n ON n.region_id = r.region_id "
+                   + "LEFT JOIN access_logs a ON a.node_id = n.node_id "
+                   + "GROUP BY r.region_id, r.region_code, r.region_name "
+                   + "ORDER BY r.region_id ASC";
+        List<Map<String, Object>> list = new ArrayList<>();
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                long total = rs.getLong("total_requests");
+                long hits = rs.getLong("cache_hits");
+                long misses = rs.getLong("cache_misses");
+                double hitRate = total > 0 ? Math.round((hits * 10000.0 / total)) / 100.0 : 0.0;
+
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("regionId", rs.getInt("region_id"));
+                item.put("regionCode", rs.getString("region_code"));
+                item.put("regionName", rs.getString("region_name"));
+                item.put("totalRequests", total);
+                item.put("cacheHits", hits);
+                item.put("cacheMisses", misses);
+                item.put("hitRatePercent", hitRate);
+                item.put("totalBytesSent", rs.getLong("total_bytes"));
+                item.put("avgLatencyMs", Math.round(rs.getDouble("avg_latency_ms") * 100.0) / 100.0);
+                list.add(item);
+            }
+        }
+        return list;
+    }
 }
