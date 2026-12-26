@@ -3,74 +3,579 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard — CDN Nhóm 30</title>
+    <title>Dashboard Giám sát — CDN Nhóm 30</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-    <header class="topbar">
-        <div>
-            <strong>CDN Nhóm 30</strong> — Giám sát &amp; Phân phối nội dung Realtime
-        </div>
-        <div class="topbar-right">
-            <span id="wsBadge" class="badge badge-offline">WS: Đang kết nối...</span>
-            <span id="userInfo">...</span>
-            <button id="logoutBtn" class="btn-secondary">Đăng xuất</button>
+    <!-- Top Header -->
+    <header class="cdn-topbar py-2 px-3 px-lg-4">
+        <div class="container-fluid d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <span class="brand-icon" style="width:36px;height:36px;font-size:1.05rem;">
+                    <i class="bi bi-hdd-network-fill"></i>
+                </span>
+                <div>
+                    <div class="fw-bold lh-sm">CDN Nhóm 30</div>
+                    <div class="text-white-50" style="font-size:0.74rem;">Giám sát &amp; Phân phối nội dung thời gian thực</div>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2 gap-md-3">
+                <span id="wsBadge" class="ws-pill ws-pill-connecting" title="Trạng thái kết nối WebSocket /ws/cdn">
+                    <span class="pulse-dot"></span>
+                    <span id="wsBadgeText">WS: Đang kết nối...</span>
+                </span>
+                <span id="wsRttBadge" class="badge bg-dark border border-secondary text-light fw-normal d-none d-md-inline-block">
+                    RTT: -- ms
+                </span>
+
+                <button type="button" id="alertBellBtn" class="btn btn-sm btn-outline-light position-relative" title="Xem cảnh báo sự cố">
+                    <i class="bi bi-bell-fill"></i>
+                    <span id="unresolvedAlertBadge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger d-none">
+                        0
+                    </span>
+                </button>
+
+                <div class="d-flex align-items-center gap-2 border-start border-secondary ps-3">
+                    <div class="text-end lh-sm">
+                        <div id="userInfo" class="small fw-semibold">Đang tải...</div>
+                        <span id="userRoleBadge" class="role-badge role-VIEWER">...</span>
+                    </div>
+                    <button id="logoutBtn" class="btn btn-sm btn-outline-light" title="Đăng xuất">
+                        <i class="bi bi-box-arrow-right me-1"></i><span class="d-none d-sm-inline">Đăng xuất</span>
+                    </button>
+                </div>
+            </div>
         </div>
     </header>
 
-    <main class="container">
-        <!-- TODO (Khánh): Mở rộng giao diện Bootstrap 5 + KPI Cards + biểu đồ Chart.js -->
-        <section class="card">
-            <h2>1. Trạng thái Edge Nodes (Realtime qua UDP + WebSocket)</h2>
-            <table>
-                <thead>
-                    <tr>
-                        <th>ID</th>
-                        <th>Tên Node</th>
-                        <th>Khu vực</th>
-                        <th>Trạng thái</th>
-                        <th>CPU (%)</th>
-                        <th>RAM (%)</th>
-                        <th>Bandwidth (Mbps)</th>
-                        <th>Latency (ms)</th>
-                    </tr>
-                </thead>
-                <tbody id="nodesBody">
-                    <tr><td colspan="8">Đang tải dữ liệu...</td></tr>
-                </tbody>
-            </table>
+    <!-- Sub-Navigation Tabs -->
+    <nav class="cdn-subnav px-3 px-lg-4">
+        <div class="container-fluid">
+            <ul class="nav" id="dashboardTabs" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active" id="tab-overview" data-bs-toggle="tab" data-bs-target="#pane-overview" type="button" role="tab">
+                        <i class="bi bi-speedometer2 me-1"></i> Giám sát Realtime
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="tab-contents" data-bs-toggle="tab" data-bs-target="#pane-contents" type="button" role="tab">
+                        <i class="bi bi-cloud-upload me-1"></i> Nội dung &amp; Phân phối
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="tab-alerts" data-bs-toggle="tab" data-bs-target="#pane-alerts" type="button" role="tab">
+                        <i class="bi bi-exclamation-triangle me-1"></i> Cảnh báo sự cố
+                        <span id="tabAlertBadge" class="badge rounded-pill bg-danger ms-1 d-none">0</span>
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="tab-reports" data-bs-toggle="tab" data-bs-target="#pane-reports" type="button" role="tab">
+                        <i class="bi bi-bar-chart-line me-1"></i> Báo cáo &amp; Lưu lượng
+                    </button>
+                </li>
+            </ul>
+        </div>
+    </nav>
+
+    <main class="container-fluid px-3 px-lg-4 py-4">
+        <!-- Print Header (only visible when printing) -->
+        <div class="d-none d-print-block mb-3 border-bottom pb-2">
+            <h3 class="mb-0">Báo cáo Hệ thống Quản lý CDN — Nhóm 30 (CMP180)</h3>
+            <small id="printTimestamp" class="text-muted"></small>
+        </div>
+
+        <!-- KPI Summary Row -->
+        <section class="row g-3 mb-4">
+            <div class="col-12 col-sm-6 col-xl-3">
+                <div class="kpi-card d-flex align-items-center justify-content-between">
+                    <div>
+                        <div class="kpi-label">Edge Nodes Online</div>
+                        <div class="kpi-value text-success" id="kpiOnlineNodes">0 / 0</div>
+                        <div class="kpi-sub" id="kpiTotalBandwidth">Tổng băng thông: 0.0 Mbps</div>
+                    </div>
+                    <div class="kpi-icon bg-success-subtle text-success">
+                        <i class="bi bi-server"></i>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-xl-3">
+                <div class="kpi-card d-flex align-items-center justify-content-between">
+                    <div>
+                        <div class="kpi-label">CPU Trung bình cụm</div>
+                        <div class="kpi-value text-primary" id="kpiAvgCpu">0.0%</div>
+                        <div class="kpi-sub" id="kpiAvgLatency">RAM: 0.0% • Latency TB: 0 ms</div>
+                    </div>
+                    <div class="kpi-icon bg-primary-subtle text-primary">
+                        <i class="bi bi-cpu"></i>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-xl-3">
+                <div class="kpi-card d-flex align-items-center justify-content-between">
+                    <div>
+                        <div class="kpi-label">Tỷ lệ Cache HIT</div>
+                        <div class="kpi-value text-info" id="kpiHitRate">0.0%</div>
+                        <div class="kpi-sub" id="kpiHitMissCounts">0 HIT • 0 MISS (0 req)</div>
+                    </div>
+                    <div class="kpi-icon bg-info-subtle text-info">
+                        <i class="bi bi-lightning-charge-fill"></i>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-xl-3">
+                <div class="kpi-card d-flex align-items-center justify-content-between">
+                    <div>
+                        <div class="kpi-label">Cảnh báo chưa xử lý</div>
+                        <div class="kpi-value text-danger" id="kpiUnresolvedAlerts">0</div>
+                        <div class="kpi-sub" id="kpiSeverityCounts">0 CRITICAL • 0 WARNING</div>
+                    </div>
+                    <div class="kpi-icon bg-danger-subtle text-danger">
+                        <i class="bi bi-shield-exclamation"></i>
+                    </div>
+                </div>
+            </div>
         </section>
 
-        <section id="uploadSection" class="card">
-            <h2>2. Upload &amp; Phân phối nội dung (Origin → Edge Nodes)</h2>
-            <form id="uploadForm" class="inline-form">
-                <input type="file" name="file" required>
-                <label><input type="checkbox" name="isDynamic" value="true"> Nội dung động</label>
-                <input type="number" name="ttlSeconds" value="300" min="5" placeholder="TTL (giây)">
-                <button type="submit">Upload lên Origin</button>
-            </form>
-            <p id="uploadMsg" class="muted"></p>
-            <table>
-                <thead>
-                    <tr>
-                        <th>ID</th>
-                        <th>Tên file</th>
-                        <th>Phiên bản</th>
-                        <th>Loại</th>
-                        <th>SHA-256</th>
-                        <th>Thao tác</th>
-                    </tr>
-                </thead>
-                <tbody id="contentsBody"></tbody>
-            </table>
-        </section>
+        <!-- Tab Content -->
+        <div class="tab-content" id="dashboardTabContent">
+            <!-- ==================== TAB 1: OVERVIEW & REALTIME MONITORING ==================== -->
+            <div class="tab-pane fade show active" id="pane-overview" role="tabpanel">
+                <!-- Chart Filter Bar -->
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 no-print">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <label for="chartNodeFilter" class="small fw-semibold text-secondary mb-0">
+                            <i class="bi bi-funnel me-1"></i>Nguồn biểu đồ:
+                        </label>
+                        <select id="chartNodeFilter" class="form-select form-select-sm" style="width:auto;min-width:230px;">
+                            <option value="ALL">Toàn cụm ONLINE (Trung bình)</option>
+                        </select>
+                        <span id="chartLiveHint" class="small text-muted">Cập nhật tự động mỗi 2s qua UDP Heartbeat</span>
+                    </div>
+                    <div class="d-flex gap-2">
+                        <button type="button" id="btnClearCharts" class="btn btn-sm btn-outline-secondary">
+                            <i class="bi bi-eraser me-1"></i>Xóa chuỗi biểu đồ
+                        </button>
+                        <button type="button" id="btnRefreshNodes" class="btn btn-sm btn-outline-primary">
+                            <i class="bi bi-arrow-clockwise me-1"></i>Làm mới
+                        </button>
+                    </div>
+                </div>
 
-        <section class="card">
-            <h2>3. Cảnh báo sự cố Realtime</h2>
-            <ul id="alertsList" class="alerts-list"></ul>
-        </section>
+                <!-- Realtime Metric Charts -->
+                <div class="row g-3 mb-4">
+                    <div class="col-12 col-lg-6">
+                        <div class="panel-card">
+                            <div class="panel-header">
+                                <h2 class="panel-title">
+                                    <i class="bi bi-activity text-primary"></i>
+                                    CPU &amp; RAM theo thời gian thực (%)
+                                </h2>
+                                <span class="badge bg-light text-secondary border">Ngưỡng CPU: 90%</span>
+                            </div>
+                            <div class="panel-body">
+                                <div class="chart-container">
+                                    <canvas id="cpuRamChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-12 col-lg-6">
+                        <div class="panel-card">
+                            <div class="panel-header">
+                                <h2 class="panel-title">
+                                    <i class="bi bi-reception-4 text-success"></i>
+                                    Băng thông (Mbps) &amp; Độ trễ Latency (ms)
+                                </h2>
+                                <span class="badge bg-light text-secondary border">Ngưỡng Latency: 200 ms</span>
+                            </div>
+                            <div class="panel-body">
+                                <div class="chart-container">
+                                    <canvas id="bwLatencyChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Edge Nodes Table -->
+                <div class="panel-card">
+                    <div class="panel-header">
+                        <h2 class="panel-title">
+                            <i class="bi bi-hdd-stack text-primary"></i>
+                            Trạng thái Edge Nodes (Realtime UDP + WebSocket)
+                        </h2>
+                        <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+                            <select id="nodeStatusFilter" class="form-select form-select-sm" style="width:auto;">
+                                <option value="ALL">Tất cả trạng thái</option>
+                                <option value="ONLINE">Chỉ ONLINE</option>
+                                <option value="OFFLINE">Chỉ OFFLINE</option>
+                            </select>
+                            <button type="button" id="btnOpenAddNode" class="btn btn-sm btn-primary d-none" data-bs-toggle="modal" data-bs-target="#addNodeModal">
+                                <i class="bi bi-plus-circle me-1"></i>Thêm Edge Node
+                            </button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover cdn-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Tên Node</th>
+                                    <th>Endpoint</th>
+                                    <th>Khu vực</th>
+                                    <th>Trạng thái</th>
+                                    <th>CPU (%)</th>
+                                    <th>RAM (%)</th>
+                                    <th>Bandwidth</th>
+                                    <th>Latency</th>
+                                    <th>Heartbeat cuối</th>
+                                    <th class="text-end no-print">Thao tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="nodesBody">
+                                <tr>
+                                    <td colspan="11" class="text-center text-muted py-4">Đang tải danh sách Edge Nodes...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 2: CONTENT & DISTRIBUTION ==================== -->
+            <div class="tab-pane fade" id="pane-contents" role="tabpanel">
+                <!-- Upload Panel (ADMIN & OPERATOR only) -->
+                <div id="uploadCard" class="panel-card mb-4 no-print">
+                    <div class="panel-header">
+                        <h2 class="panel-title">
+                            <i class="bi bi-cloud-arrow-up-fill text-primary"></i>
+                            Upload nội dung lên Origin Server
+                        </h2>
+                        <span class="small text-muted">Tự động tính SHA-256 &amp; tăng version khi trùng tên file</span>
+                    </div>
+                    <div class="panel-body">
+                        <form id="uploadForm" class="row g-3 align-items-end">
+                            <div class="col-12 col-md-5">
+                                <label for="uploadFileInput" class="form-label small fw-semibold mb-1">Chọn tệp tin (tối đa 50 MB)</label>
+                                <input id="uploadFileInput" type="file" name="file" class="form-control form-control-sm" required>
+                            </div>
+                            <div class="col-6 col-md-2">
+                                <label for="uploadTtlInput" class="form-label small fw-semibold mb-1">TTL Cache (giây)</label>
+                                <input id="uploadTtlInput" type="number" name="ttlSeconds" class="form-control form-control-sm" value="300" min="5" required>
+                            </div>
+                            <div class="col-6 col-md-2">
+                                <div class="form-check mb-1">
+                                    <input class="form-check-input" type="checkbox" id="uploadDynamicCheck" name="isDynamic" value="true">
+                                    <label class="form-check-label small fw-semibold" for="uploadDynamicCheck">
+                                        Nội dung động
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-3">
+                                <button type="submit" id="uploadSubmitBtn" class="btn btn-sm btn-primary w-100 fw-semibold">
+                                    <i class="bi bi-upload me-1"></i>Upload lên Origin
+                                </button>
+                            </div>
+                        </form>
+                        <div id="uploadMsg" class="small mt-2"></div>
+                    </div>
+                </div>
+
+                <!-- Content List & Edge Cache Matrix -->
+                <div class="panel-card">
+                    <div class="panel-header">
+                        <h2 class="panel-title">
+                            <i class="bi bi-files text-primary"></i>
+                            Danh sách Nội dung Origin &amp; Trạng thái Đồng bộ Edge Cache
+                        </h2>
+                        <button type="button" id="btnRefreshContents" class="btn btn-sm btn-outline-primary no-print">
+                            <i class="bi bi-arrow-clockwise me-1"></i>Làm mới
+                        </button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover cdn-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Tên file &amp; Kích thước</th>
+                                    <th>Phiên bản</th>
+                                    <th>Loại &amp; TTL</th>
+                                    <th>Checksum SHA-256</th>
+                                    <th>Trạng thái đồng bộ trên Edge Nodes (Realtime)</th>
+                                    <th class="text-end no-print">Thao tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="contentsBody">
+                                <tr>
+                                    <td colspan="7" class="text-center text-muted py-4">Đang tải danh sách nội dung...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 3: ALERTS ==================== -->
+            <div class="tab-pane fade" id="pane-alerts" role="tabpanel">
+                <div class="panel-card">
+                    <div class="panel-header">
+                        <h2 class="panel-title">
+                            <i class="bi bi-exclamation-octagon-fill text-danger"></i>
+                            Nhật ký Cảnh báo Sự cố Realtime
+                        </h2>
+                        <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+                            <select id="alertFilterStatus" class="form-select form-select-sm" style="width:auto;">
+                                <option value="ALL">Tất cả trạng thái</option>
+                                <option value="UNRESOLVED" selected>Chưa xử lý</option>
+                                <option value="RESOLVED">Đã xử lý</option>
+                            </select>
+                            <select id="alertFilterSeverity" class="form-select form-select-sm" style="width:auto;">
+                                <option value="ALL">Mọi mức độ</option>
+                                <option value="CRITICAL">CRITICAL</option>
+                                <option value="WARNING">WARNING</option>
+                            </select>
+                            <button type="button" id="btnRefreshAlerts" class="btn btn-sm btn-outline-primary">
+                                <i class="bi bi-arrow-clockwise me-1"></i>Làm mới
+                            </button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover cdn-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Thời gian</th>
+                                    <th>Mức độ</th>
+                                    <th>Edge Node</th>
+                                    <th>Nội dung cảnh báo</th>
+                                    <th>Trạng thái</th>
+                                    <th class="text-end no-print">Thao tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="alertsTableBody">
+                                <tr>
+                                    <td colspan="7" class="text-center text-muted py-4">Đang tải cảnh báo...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 4: REPORTS & TRAFFIC ANALYTICS ==================== -->
+            <div class="tab-pane fade" id="pane-reports" role="tabpanel">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 no-print">
+                    <div>
+                        <h5 class="mb-0 fw-bold">Báo cáo Hiệu năng &amp; Phân tích Lưu lượng CDN</h5>
+                        <div class="small text-muted">Dữ liệu tổng hợp từ <code>access_logs</code> và cập nhật tức thì qua sự kiện WebSocket <code>ACCESS_LOG</code></div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" id="btnRefreshReport" class="btn btn-sm btn-outline-primary">
+                            <i class="bi bi-arrow-clockwise me-1"></i>Cập nhật báo cáo
+                        </button>
+                        <button type="button" id="btnExportCsv" class="btn btn-sm btn-success">
+                            <i class="bi bi-file-earmark-spreadsheet me-1"></i>Xuất CSV
+                        </button>
+                        <button type="button" id="btnPrintReport" class="btn btn-sm btn-dark">
+                            <i class="bi bi-printer me-1"></i>In / Lưu PDF
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Report Summary Strip -->
+                <div class="row g-3 mb-4">
+                    <div class="col-6 col-lg-3">
+                        <div class="latency-compare-box h-100">
+                            <div class="small text-muted fw-semibold">TỔNG LƯỢT TRUY CẬP</div>
+                            <div class="fs-4 fw-bold text-dark mt-1" id="repTotalRequests">0</div>
+                            <div class="small text-muted" id="repHitMissDetail">0 HIT / 0 MISS</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                        <div class="latency-compare-box h-100">
+                            <div class="small text-muted fw-semibold">TỔNG LƯU LƯỢNG TRUYỀN</div>
+                            <div class="fs-4 fw-bold text-primary mt-1" id="repTotalBytes">0 B</div>
+                            <div class="small text-muted">Tổng dung lượng phục vụ client</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                        <div class="latency-compare-box h-100">
+                            <div class="small text-muted fw-semibold">LATENCY TRUNG BÌNH HIT</div>
+                            <div class="fs-4 fw-bold text-success mt-1" id="repAvgHitMs">0 ms</div>
+                            <div class="small text-muted">Phục vụ trực tiếp từ Edge Cache</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                        <div class="latency-compare-box h-100">
+                            <div class="small text-muted fw-semibold">LATENCY TRUNG BÌNH MISS</div>
+                            <div class="fs-4 fw-bold text-warning mt-1" id="repAvgMissMs">0 ms</div>
+                            <div class="small text-muted" id="repSpeedup">Tăng tốc: --</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Report Charts Row -->
+                <div class="row g-3 mb-4">
+                    <div class="col-12 col-lg-5">
+                        <div class="panel-card h-100">
+                            <div class="panel-header">
+                                <h2 class="panel-title">
+                                    <i class="bi bi-pie-chart-fill text-info"></i>
+                                    Tỷ lệ Cache HIT vs MISS (Realtime)
+                                </h2>
+                                <span id="repHitRateBadge" class="badge bg-info text-dark">0.0% HIT</span>
+                            </div>
+                            <div class="panel-body">
+                                <div class="chart-container-sm">
+                                    <canvas id="cacheHitChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-12 col-lg-7">
+                        <div class="panel-card h-100">
+                            <div class="panel-header">
+                                <h2 class="panel-title">
+                                    <i class="bi bi-bar-chart-fill text-primary"></i>
+                                    Top 5 Nội dung được truy cập nhiều nhất
+                                </h2>
+                            </div>
+                            <div class="panel-body">
+                                <div class="chart-container-sm">
+                                    <canvas id="topContentsChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Top Contents Table & Live Access Log Stream -->
+                <div class="row g-3">
+                    <div class="col-12 col-lg-6">
+                        <div class="panel-card h-100">
+                            <div class="panel-header">
+                                <h2 class="panel-title">
+                                    <i class="bi bi-trophy text-warning"></i>
+                                    Bảng xếp hạng Nội dung phổ biến
+                                </h2>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-hover cdn-table">
+                                    <thead>
+                                        <tr>
+                                            <th>#</th>
+                                            <th>Tên file</th>
+                                            <th class="text-end">Số lượt truy cập</th>
+                                            <th class="text-end">Lưu lượng gửi</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="topContentsBody">
+                                        <tr>
+                                            <td colspan="4" class="text-center text-muted py-3">Chưa có dữ liệu truy cập</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-12 col-lg-6">
+                        <div class="panel-card h-100">
+                            <div class="panel-header">
+                                <h2 class="panel-title">
+                                    <i class="bi bi-terminal text-success"></i>
+                                    Luồng truy cập Realtime (ACCESS_LOG)
+                                </h2>
+                                <span id="liveLogCount" class="badge bg-success-subtle text-success">0 sự kiện mới</span>
+                            </div>
+                            <div class="live-log-box">
+                                <table class="table table-sm table-hover cdn-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Giờ</th>
+                                            <th>Node</th>
+                                            <th>Content</th>
+                                            <th>Client IP</th>
+                                            <th>Kết quả</th>
+                                            <th class="text-end">Latency</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="liveAccessLogsBody">
+                                        <tr>
+                                            <td colspan="6" class="text-center text-muted py-3">Chờ gói tin từ TrafficSimulator...</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
     </main>
 
+    <!-- Modal: Add Edge Node (ADMIN only) -->
+    <div class="modal fade" id="addNodeModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">
+                        <i class="bi bi-plus-circle text-primary me-1"></i>Thêm Edge Node mới
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <form id="addNodeForm">
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label for="newNodeName" class="form-label small fw-semibold">Tên Edge Node</label>
+                            <input type="text" id="newNodeName" class="form-control" placeholder="VD: Edge-DN-01" required>
+                        </div>
+                        <div class="row g-2 mb-3">
+                            <div class="col-8">
+                                <label for="newNodeIp" class="form-label small fw-semibold">Địa chỉ IP</label>
+                                <input type="text" id="newNodeIp" class="form-control" value="127.0.0.1" required>
+                            </div>
+                            <div class="col-4">
+                                <label for="newNodePort" class="form-label small fw-semibold">Cổng (Port)</label>
+                                <input type="number" id="newNodePort" class="form-control" value="9104" min="1024" max="65535" required>
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <label for="newNodeRegion" class="form-label small fw-semibold">Khu vực (Region)</label>
+                            <select id="newNodeRegion" class="form-select" required>
+                                <option value="1">VN-HCM — TP. Hồ Chí Minh (Vietnam)</option>
+                                <option value="2">VN-HN — Hà Nội (Vietnam)</option>
+                                <option value="3">SG — Singapore (Singapore)</option>
+                            </select>
+                        </div>
+                        <div id="addNodeError" class="alert alert-danger py-2 px-3 small d-none mt-3 mb-0"></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Hủy</button>
+                        <button type="submit" id="addNodeSubmitBtn" class="btn btn-sm btn-primary fw-semibold">
+                            <i class="bi bi-check-lg me-1"></i>Lưu Edge Node
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Live Toast Notifications -->
+    <div id="toastContainer" class="cdn-toast-container d-flex flex-column gap-2"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
     <script src="js/ws-client.js"></script>
+    <script src="js/charts.js"></script>
+    <script src="js/dashboard.js"></script>
 </body>
 </html>
