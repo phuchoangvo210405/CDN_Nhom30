@@ -1,14 +1,15 @@
 /**
- * Quản lý 4 biểu đồ Chart.js realtime cho Dashboard CDN (Phụ trách chính: Nguyễn Trọng Khánh):
- * 1. Line Chart: CPU & RAM (%) theo thời gian thực (sliding window 20 điểm).
+ * Quản lý 5 biểu đồ Chart.js realtime cho Dashboard CDN (Phụ trách chính: Nguyễn Trọng Khánh):
+ * 1. Line Chart: CPU & RAM (%) theo thời gian thực (nạp lịch sử từ DB + cập nhật realtime 30 điểm).
  * 2. Dual-Axis Line Chart: Bandwidth (Mbps) & Latency (ms) theo thời gian thực.
  * 3. Doughnut Chart: Tỷ lệ Cache HIT vs MISS realtime.
  * 4. Horizontal Bar Chart: Top 5 Nội dung truy cập nhiều nhất.
+ * 5. Stacked Bar Chart: Lưu lượng Cache HIT vs MISS theo từng Khu vực (regions).
  */
 (function (global) {
     "use strict";
 
-    const MAX_POINTS = 20;
+    const MAX_POINTS = 30;
 
     function createEmptySeries() {
         return {
@@ -21,6 +22,11 @@
     }
 
     function formatTimeLabel(ts) {
+        if (typeof ts === "string" && ts.trim().length >= 8) {
+            // Chuỗi từ Gson Timestamp: "yyyy-MM-dd HH:mm:ss" -> lấy phần "HH:mm:ss"
+            const parts = ts.trim().split(" ");
+            return parts.length > 1 ? parts[1] : ts.trim();
+        }
         const d = ts ? new Date(ts) : new Date();
         return d.toLocaleTimeString("vi-VN", { hour12: false });
     }
@@ -36,11 +42,12 @@
             this.bwLatencyChart = null;
             this.cacheHitChart = null;
             this.topContentsChart = null;
+            this.regionTrafficChart = null;
         }
 
         init() {
             if (!this.available) {
-                console.warn("[Charts] Chart.js chưa được tải (có thể do mất mạng). Biểu đồ sẽ tạm ẩn.");
+                console.warn("[Charts] Chart.js chưa được tải. Biểu đồ sẽ tạm ẩn.");
                 return;
             }
 
@@ -48,6 +55,7 @@
             this.initBwLatencyChart();
             this.initCacheHitChart();
             this.initTopContentsChart();
+            this.initRegionTrafficChart();
         }
 
         initCpuRamChart() {
@@ -66,7 +74,7 @@
                             borderWidth: 2.2,
                             fill: true,
                             tension: 0.3,
-                            pointRadius: 2.5
+                            pointRadius: 2.2
                         },
                         {
                             label: "RAM (%)",
@@ -76,7 +84,7 @@
                             borderWidth: 2.2,
                             fill: true,
                             tension: 0.3,
-                            pointRadius: 2.5
+                            pointRadius: 2.2
                         }
                     ]
                 },
@@ -121,7 +129,7 @@
                             borderWidth: 2.2,
                             fill: true,
                             tension: 0.3,
-                            pointRadius: 2.5
+                            pointRadius: 2.2
                         },
                         {
                             label: "Latency (ms)",
@@ -132,7 +140,7 @@
                             borderWidth: 2.2,
                             fill: false,
                             tension: 0.3,
-                            pointRadius: 2.5
+                            pointRadius: 2.2
                         }
                     ]
                 },
@@ -240,6 +248,52 @@
             });
         }
 
+        initRegionTrafficChart() {
+            const canvas = document.getElementById("regionTrafficChart");
+            if (!canvas) return;
+            this.regionTrafficChart = new Chart(canvas, {
+                type: "bar",
+                data: {
+                    labels: [],
+                    datasets: [
+                        {
+                            label: "Cache HIT",
+                            data: [],
+                            backgroundColor: "#16a34a",
+                            borderRadius: 4,
+                            maxBarThickness: 36
+                        },
+                        {
+                            label: "Cache MISS",
+                            data: [],
+                            backgroundColor: "#f59e0b",
+                            borderRadius: 4,
+                            maxBarThickness: 36
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            stacked: true,
+                            grid: { display: false }
+                        },
+                        y: {
+                            stacked: true,
+                            beginAtZero: true,
+                            ticks: { precision: 0 },
+                            grid: { color: "rgba(148, 163, 184, 0.18)" }
+                        }
+                    },
+                    plugins: {
+                        legend: { position: "bottom" }
+                    }
+                }
+            });
+        }
+
         pushSeriesPoint(key, label, cpu, ram, bw, latency) {
             if (!this.seriesMap.has(key)) {
                 this.seriesMap.set(key, createEmptySeries());
@@ -260,12 +314,30 @@
             }
         }
 
+        /**
+         * Nạp lịch sử metric từ GET /api/reports/metrics?nodeId=X&limit=30 vào chuỗi biểu đồ.
+         */
+        setHistorySeries(key, metricsList) {
+            const s = createEmptySeries();
+            const list = Array.isArray(metricsList) ? metricsList.slice(-MAX_POINTS) : [];
+            list.forEach((m) => {
+                s.labels.push(formatTimeLabel(m.recordedAt));
+                s.cpu.push(Number(m.cpuUsage) || 0);
+                s.ram.push(Number(m.ramUsage) || 0);
+                s.bw.push(Number(m.bandwidthMbps) || 0);
+                s.latency.push(Number(m.latencyMs) || 0);
+            });
+            this.seriesMap.set(String(key), s);
+            if (this.selectedKey === String(key)) {
+                this.renderSelectedMetricSeries();
+            }
+        }
+
         recordNodeMetric(nodeId, metric, allOnlineNodes, timestamp) {
             const label = formatTimeLabel(timestamp);
             const nodeKey = String(nodeId);
             this.pushSeriesPoint(nodeKey, label, metric.cpu, metric.ram, metric.bandwidth, metric.latency);
 
-            // Tính trung bình toàn cụm ONLINE cho chế độ xem "ALL"
             if (allOnlineNodes && allOnlineNodes.length > 0) {
                 let sumCpu = 0;
                 let sumRam = 0;
@@ -299,7 +371,7 @@
         }
 
         setSelectedNode(key) {
-            this.selectedKey = key || "ALL";
+            this.selectedKey = String(key || "ALL");
             if (!this.seriesMap.has(this.selectedKey)) {
                 this.seriesMap.set(this.selectedKey, createEmptySeries());
             }
@@ -345,9 +417,24 @@
             this.topContentsChart.update();
         }
 
+        updateRegionTrafficChart(regionList) {
+            if (!this.available || !this.regionTrafficChart) return;
+            const list = Array.isArray(regionList) ? regionList : [];
+            this.regionTrafficChart.data.labels = list.map((r) => `${r.regionCode} (${r.regionName})`);
+            this.regionTrafficChart.data.datasets[0].data = list.map((r) => Number(r.cacheHits) || 0);
+            this.regionTrafficChart.data.datasets[1].data = list.map((r) => Number(r.cacheMisses) || 0);
+            this.regionTrafficChart.update();
+        }
+
         resizeAll() {
             if (!this.available) return;
-            [this.cpuRamChart, this.bwLatencyChart, this.cacheHitChart, this.topContentsChart].forEach((chart) => {
+            [
+                this.cpuRamChart,
+                this.bwLatencyChart,
+                this.cacheHitChart,
+                this.topContentsChart,
+                this.regionTrafficChart
+            ].forEach((chart) => {
                 if (chart) chart.resize();
             });
         }

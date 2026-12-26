@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard Giám sát — CDN Nhóm 30</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link href="vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -74,6 +74,11 @@
                 <li class="nav-item" role="presentation">
                     <button class="nav-link" id="tab-reports" data-bs-toggle="tab" data-bs-target="#pane-reports" type="button" role="tab">
                         <i class="bi bi-bar-chart-line me-1"></i> Báo cáo &amp; Lưu lượng
+                    </button>
+                </li>
+                <li class="nav-item d-none" id="tab-users-item" role="presentation">
+                    <button class="nav-link" id="tab-users" data-bs-toggle="tab" data-bs-target="#pane-users" type="button" role="tab">
+                        <i class="bi bi-people me-1"></i> Quản lý tài khoản
                     </button>
                 </li>
             </ul>
@@ -152,14 +157,17 @@
                         <label for="chartNodeFilter" class="small fw-semibold text-secondary mb-0">
                             <i class="bi bi-funnel me-1"></i>Nguồn biểu đồ:
                         </label>
-                        <select id="chartNodeFilter" class="form-select form-select-sm" style="width:auto;min-width:230px;">
+                        <select id="chartNodeFilter" class="form-select form-select-sm" style="width:auto;min-width:250px;">
                             <option value="ALL">Toàn cụm ONLINE (Trung bình)</option>
                         </select>
-                        <span id="chartLiveHint" class="small text-muted">Cập nhật tự động mỗi 2s qua UDP Heartbeat</span>
+                        <span id="chartLiveHint" class="small text-muted">Nạp lịch sử từ DB &amp; cập nhật mỗi 2s qua UDP Heartbeat</span>
                     </div>
                     <div class="d-flex gap-2">
+                        <button type="button" id="btnReloadHistory" class="btn btn-sm btn-outline-info">
+                            <i class="bi bi-clock-history me-1"></i>Nạp lại lịch sử
+                        </button>
                         <button type="button" id="btnClearCharts" class="btn btn-sm btn-outline-secondary">
-                            <i class="bi bi-eraser me-1"></i>Xóa chuỗi biểu đồ
+                            <i class="bi bi-eraser me-1"></i>Xóa chuỗi
                         </button>
                         <button type="button" id="btnRefreshNodes" class="btn btn-sm btn-outline-primary">
                             <i class="bi bi-arrow-clockwise me-1"></i>Làm mới
@@ -212,7 +220,7 @@
                             Trạng thái Edge Nodes (Realtime UDP + WebSocket)
                         </h2>
                         <div class="d-flex flex-wrap align-items-center gap-2 no-print">
-                            <select id="nodeStatusFilter" class="form-select form-select-sm" style="width:auto;">
+                            <select id="nodeStatusFilter" class="form-select form-select-sm" style="width:auto;min-width:155px;">
                                 <option value="ALL">Tất cả trạng thái</option>
                                 <option value="ONLINE">Chỉ ONLINE</option>
                                 <option value="OFFLINE">Chỉ OFFLINE</option>
@@ -331,12 +339,12 @@
                             Nhật ký Cảnh báo Sự cố Realtime
                         </h2>
                         <div class="d-flex flex-wrap align-items-center gap-2 no-print">
-                            <select id="alertFilterStatus" class="form-select form-select-sm" style="width:auto;">
+                            <select id="alertFilterStatus" class="form-select form-select-sm" style="width:auto;min-width:150px;">
                                 <option value="ALL">Tất cả trạng thái</option>
                                 <option value="UNRESOLVED" selected>Chưa xử lý</option>
                                 <option value="RESOLVED">Đã xử lý</option>
                             </select>
-                            <select id="alertFilterSeverity" class="form-select form-select-sm" style="width:auto;">
+                            <select id="alertFilterSeverity" class="form-select form-select-sm" style="width:auto;min-width:130px;">
                                 <option value="ALL">Mọi mức độ</option>
                                 <option value="CRITICAL">CRITICAL</option>
                                 <option value="WARNING">WARNING</option>
@@ -374,7 +382,7 @@
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 no-print">
                     <div>
                         <h5 class="mb-0 fw-bold">Báo cáo Hiệu năng &amp; Phân tích Lưu lượng CDN</h5>
-                        <div class="small text-muted">Dữ liệu tổng hợp từ <code>access_logs</code> và cập nhật tức thì qua sự kiện WebSocket <code>ACCESS_LOG</code></div>
+                        <div class="small text-muted">Tổng hợp từ <code>access_logs</code>, phân tích theo khu vực và cập nhật tức thì qua <code>ACCESS_LOG</code></div>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
                         <button type="button" id="btnRefreshReport" class="btn btn-sm btn-outline-primary">
@@ -421,7 +429,7 @@
                     </div>
                 </div>
 
-                <!-- Report Charts Row -->
+                <!-- Report Charts Row 1: Cache HIT/MISS + Top 5 Contents -->
                 <div class="row g-3 mb-4">
                     <div class="col-12 col-lg-5">
                         <div class="panel-card h-100">
@@ -457,7 +465,56 @@
                     </div>
                 </div>
 
-                <!-- Top Contents Table & Live Access Log Stream -->
+                <!-- Report Row 2: Traffic by Region Chart + Table -->
+                <div class="row g-3 mb-4">
+                    <div class="col-12 col-lg-5">
+                        <div class="panel-card h-100">
+                            <div class="panel-header">
+                                <h2 class="panel-title">
+                                    <i class="bi bi-globe-asia-australia text-success"></i>
+                                    Biểu đồ Lưu lượng theo Khu vực
+                                </h2>
+                            </div>
+                            <div class="panel-body">
+                                <div class="chart-container-sm">
+                                    <canvas id="regionTrafficChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-12 col-lg-7">
+                        <div class="panel-card h-100">
+                            <div class="panel-header">
+                                <h2 class="panel-title">
+                                    <i class="bi bi-geo-alt-fill text-primary"></i>
+                                    Chi tiết Lưu lượng &amp; Hiệu suất theo Khu vực
+                                </h2>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-hover cdn-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Khu vực</th>
+                                            <th class="text-end">Tổng Req</th>
+                                            <th class="text-end">HIT / MISS</th>
+                                            <th class="text-end">Tỷ lệ HIT</th>
+                                            <th class="text-end">Lưu lượng</th>
+                                            <th class="text-end">Latency TB</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="regionTrafficBody">
+                                        <tr>
+                                            <td colspan="6" class="text-center text-muted py-3">Đang tải thống kê theo khu vực...</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Report Row 3: Top Contents Table & Live Access Log Stream -->
                 <div class="row g-3">
                     <div class="col-12 col-lg-6">
                         <div class="panel-card h-100">
@@ -519,6 +576,45 @@
                     </div>
                 </div>
             </div>
+
+            <!-- ==================== TAB 5: USER MANAGEMENT (ADMIN ONLY) ==================== -->
+            <div class="tab-pane fade" id="pane-users" role="tabpanel">
+                <div class="panel-card">
+                    <div class="panel-header">
+                        <h2 class="panel-title">
+                            <i class="bi bi-people-fill text-primary"></i>
+                            Quản lý Tài khoản &amp; Phân quyền RBAC (Chỉ ADMIN)
+                        </h2>
+                        <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+                            <button type="button" id="btnRefreshUsers" class="btn btn-sm btn-outline-primary">
+                                <i class="bi bi-arrow-clockwise me-1"></i>Làm mới
+                            </button>
+                            <button type="button" id="btnOpenAddUser" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#addUserModal">
+                                <i class="bi bi-person-plus-fill me-1"></i>Thêm tài khoản
+                            </button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover cdn-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Tên đăng nhập</th>
+                                    <th>Họ và tên</th>
+                                    <th>Vai trò</th>
+                                    <th>Ngày tạo</th>
+                                    <th class="text-end no-print">Thao tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="usersTableBody">
+                                <tr>
+                                    <td colspan="6" class="text-center text-muted py-4">Đang tải danh sách tài khoản...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </div>
     </main>
 
@@ -551,9 +647,7 @@
                         <div class="mb-2">
                             <label for="newNodeRegion" class="form-label small fw-semibold">Khu vực (Region)</label>
                             <select id="newNodeRegion" class="form-select" required>
-                                <option value="1">VN-HCM — TP. Hồ Chí Minh (Vietnam)</option>
-                                <option value="2">VN-HN — Hà Nội (Vietnam)</option>
-                                <option value="3">SG — Singapore (Singapore)</option>
+                                <option value="">Đang tải danh sách khu vực...</option>
                             </select>
                         </div>
                         <div id="addNodeError" class="alert alert-danger py-2 px-3 small d-none mt-3 mb-0"></div>
@@ -569,11 +663,58 @@
         </div>
     </div>
 
+    <!-- Modal: Add User (ADMIN only) -->
+    <div class="modal fade" id="addUserModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">
+                        <i class="bi bi-person-plus-fill text-primary me-1"></i>Tạo tài khoản mới
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <form id="addUserForm">
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label for="newUserUsername" class="form-label small fw-semibold">Tên đăng nhập (3–50 ký tự)</label>
+                            <input type="text" id="newUserUsername" class="form-control" placeholder="VD: operator2" minlength="3" maxlength="50" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="newUserFullName" class="form-label small fw-semibold">Họ và tên</label>
+                            <input type="text" id="newUserFullName" class="form-control" placeholder="VD: Nguyễn Văn A" required>
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-7">
+                                <label for="newUserPassword" class="form-label small fw-semibold">Mật khẩu (tối thiểu 4 ký tự)</label>
+                                <input type="password" id="newUserPassword" class="form-control" placeholder="Mật khẩu (mã hóa BCrypt)" minlength="4" required>
+                            </div>
+                            <div class="col-5">
+                                <label for="newUserRole" class="form-label small fw-semibold">Vai trò (RBAC)</label>
+                                <select id="newUserRole" class="form-select" required>
+                                    <option value="OPERATOR" selected>OPERATOR</option>
+                                    <option value="VIEWER">VIEWER</option>
+                                    <option value="ADMIN">ADMIN</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="addUserError" class="alert alert-danger py-2 px-3 small d-none mt-3 mb-0"></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Hủy</button>
+                        <button type="submit" id="addUserSubmitBtn" class="btn btn-sm btn-primary fw-semibold">
+                            <i class="bi bi-check-lg me-1"></i>Tạo tài khoản
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <!-- Live Toast Notifications -->
     <div id="toastContainer" class="cdn-toast-container d-flex flex-column gap-2"></div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+    <script src="vendor/bootstrap/bootstrap.bundle.min.js"></script>
+    <script src="vendor/chartjs/chart.umd.min.js"></script>
     <script src="js/ws-client.js"></script>
     <script src="js/charts.js"></script>
     <script src="js/dashboard.js"></script>
