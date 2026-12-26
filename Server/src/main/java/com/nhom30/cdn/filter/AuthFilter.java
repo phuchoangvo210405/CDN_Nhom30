@@ -43,7 +43,12 @@ public class AuthFilter implements Filter {
         }
 
         // Ma trận phân quyền RBAC
-        if (path.startsWith("/api/nodes") && !method.equals("GET")) {
+        if (path.startsWith("/api/users")) {
+            if (!AuthUtil.hasAnyRole(user, AuthUtil.ROLE_ADMIN)) {
+                JsonUtil.sendError(resp, HttpServletResponse.SC_FORBIDDEN, "Chỉ ADMIN mới được quản lý tài khoản");
+                return;
+            }
+        } else if (path.startsWith("/api/nodes") && !method.equals("GET")) {
             if (!AuthUtil.hasAnyRole(user, AuthUtil.ROLE_ADMIN)) {
                 JsonUtil.sendError(resp, HttpServletResponse.SC_FORBIDDEN, "Chỉ ADMIN mới được quản lý Edge Node");
                 return;

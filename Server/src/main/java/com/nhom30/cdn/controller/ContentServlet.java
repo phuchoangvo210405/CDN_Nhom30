@@ -9,6 +9,7 @@ import com.nhom30.cdn.model.Content;
 import com.nhom30.cdn.network.TcpContentServer;
 import com.nhom30.cdn.util.HashUtil;
 import com.nhom30.cdn.util.JsonUtil;
+import com.nhom30.cdn.websocket.CdnWebSocketEndpoint;
 import jakarta.servlet.annotation.MultipartConfig;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -28,11 +29,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Origin Server API: Upload file, tính SHA-256, quản lý version/TTL và kích hoạt phân phối TCP.
+ * Origin Server API: Upload file, tính SHA-256, quản lý version/TTL, xóa và kích hoạt phân phối TCP.
  * Endpoints:
- *   GET  /api/contents
- *   POST /api/contents/upload      (multipart/form-data)
- *   POST /api/contents/distribute  (JSON: {"contentId": 1})
+ *   GET    /api/contents
+ *   POST   /api/contents/upload      (multipart/form-data)
+ *   POST   /api/contents/distribute  (JSON: {"contentId": 1})
+ *   DELETE /api/contents?id=X        (hoặc DELETE /api/contents/X)
  */
 @WebServlet("/api/contents/*")
 @MultipartConfig(
@@ -72,6 +74,53 @@ public class ContentServlet extends HttpServlet {
             handleDistribute(req, resp);
         } else {
             JsonUtil.sendError(resp, HttpServletResponse.SC_NOT_FOUND, "Endpoint không tồn tại");
+        }
+    }
+
+    @Override
+    protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        try {
+            String idParam = req.getParameter("id");
+            if ((idParam == null || idParam.isBlank()) && req.getPathInfo() != null && req.getPathInfo().length() > 1) {
+                idParam = req.getPathInfo().substring(1);
+            }
+            if (idParam == null || idParam.isBlank()) {
+                JsonUtil.sendError(resp, HttpServletResponse.SC_BAD_REQUEST, "Thiếu tham số id");
+                return;
+            }
+
+            int contentId = Integer.parseInt(idParam.trim());
+            Content existing = contentDAO.findById(contentId);
+            if (existing == null) {
+                JsonUtil.sendError(resp, HttpServletResponse.SC_NOT_FOUND, "Không tìm thấy nội dung");
+                return;
+            }
+
+            boolean deleted = contentDAO.delete(contentId);
+            if (!deleted) {
+                JsonUtil.sendError(resp, HttpServletResponse.SC_NOT_FOUND, "Không tìm thấy nội dung");
+                return;
+            }
+
+            // Xóa file vật lý trên Origin Storage (nếu còn tồn tại)
+            if (existing.getStoredPath() != null && !existing.getStoredPath().isBlank()) {
+                try {
+                    Files.deleteIfExists(Paths.get(existing.getStoredPath()));
+                } catch (IOException ioEx) {
+                    System.err.println("[ContentServlet] Không xóa được file vật lý: " + ioEx.getMessage());
+                }
+            }
+
+            Map<String, Object> wsData = new LinkedHashMap<>();
+            wsData.put("contentId", contentId);
+            wsData.put("fileName", existing.getFileName());
+            CdnWebSocketEndpoint.broadcast("CONTENT_DELETED", wsData);
+
+            JsonUtil.sendMessage(resp, HttpServletResponse.SC_OK, true, "Đã xóa nội dung khỏi Origin Server");
+        } catch (NumberFormatException e) {
+            JsonUtil.sendError(resp, HttpServletResponse.SC_BAD_REQUEST, "Tham số id không hợp lệ");
+        } catch (Exception e) {
+            JsonUtil.sendError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Lỗi xóa nội dung: " + e.getMessage());
         }
     }
 
