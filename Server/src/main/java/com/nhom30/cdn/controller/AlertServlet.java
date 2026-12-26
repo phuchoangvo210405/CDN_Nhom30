@@ -23,10 +23,12 @@ public class AlertServlet extends HttpServlet {
         try {
             int limit = 50;
             String limitParam = req.getParameter("limit");
-            if (limitParam != null) {
-                limit = Math.min(200, Math.max(1, Integer.parseInt(limitParam)));
+            if (limitParam != null && !limitParam.isBlank()) {
+                limit = Math.min(200, Math.max(1, Integer.parseInt(limitParam.trim())));
             }
             JsonUtil.sendOk(resp, alertDAO.findRecent(limit));
+        } catch (NumberFormatException e) {
+            JsonUtil.sendError(resp, HttpServletResponse.SC_BAD_REQUEST, "Tham số limit không hợp lệ");
         } catch (Exception e) {
             JsonUtil.sendError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Lỗi tải cảnh báo: " + e.getMessage());
         }

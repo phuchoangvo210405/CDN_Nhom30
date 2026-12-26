@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.List;
 
 /**
@@ -34,12 +35,27 @@ public class NodeServlet extends HttpServlet {
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         try {
             CdnNode node = JsonUtil.readBody(req, CdnNode.class);
-            if (node == null || node.getNodeName() == null || node.getIpAddress() == null || node.getPort() <= 0 || node.getRegionId() <= 0) {
-                JsonUtil.sendError(resp, HttpServletResponse.SC_BAD_REQUEST, "Thông tin Edge Node không hợp lệ");
+            if (node == null
+                    || node.getNodeName() == null || node.getNodeName().isBlank()
+                    || node.getIpAddress() == null || node.getIpAddress().isBlank()
+                    || node.getPort() < 1024 || node.getPort() > 65535
+                    || node.getRegionId() <= 0) {
+                JsonUtil.sendError(resp, HttpServletResponse.SC_BAD_REQUEST,
+                        "Thông tin Edge Node không hợp lệ (cần nodeName, ipAddress, port 1024-65535, regionId)");
                 return;
             }
+            node.setNodeName(node.getNodeName().trim());
+            node.setIpAddress(node.getIpAddress().trim());
             int id = nodeDAO.insert(node);
             JsonUtil.sendOk(resp, nodeDAO.findById(id));
+        } catch (SQLIntegrityConstraintViolationException e) {
+            if (e.getErrorCode() == 1062) {
+                JsonUtil.sendError(resp, HttpServletResponse.SC_CONFLICT,
+                        "Endpoint IP:Port đã tồn tại trên một Edge Node khác");
+            } else {
+                JsonUtil.sendError(resp, HttpServletResponse.SC_BAD_REQUEST,
+                        "Khu vực (regionId) không tồn tại");
+            }
         } catch (Exception e) {
             JsonUtil.sendError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Lỗi thêm node: " + e.getMessage());
         }
@@ -49,16 +65,18 @@ public class NodeServlet extends HttpServlet {
     protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         try {
             String idParam = req.getParameter("id");
-            if (idParam == null) {
+            if (idParam == null || idParam.isBlank()) {
                 JsonUtil.sendError(resp, HttpServletResponse.SC_BAD_REQUEST, "Thiếu tham số id");
                 return;
             }
-            boolean deleted = nodeDAO.delete(Integer.parseInt(idParam));
+            boolean deleted = nodeDAO.delete(Integer.parseInt(idParam.trim()));
             if (deleted) {
                 JsonUtil.sendMessage(resp, HttpServletResponse.SC_OK, true, "Đã xóa Edge Node");
             } else {
                 JsonUtil.sendError(resp, HttpServletResponse.SC_NOT_FOUND, "Không tìm thấy Edge Node");
             }
+        } catch (NumberFormatException e) {
+            JsonUtil.sendError(resp, HttpServletResponse.SC_BAD_REQUEST, "Tham số id không hợp lệ");
         } catch (Exception e) {
             JsonUtil.sendError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Lỗi xóa node: " + e.getMessage());
         }

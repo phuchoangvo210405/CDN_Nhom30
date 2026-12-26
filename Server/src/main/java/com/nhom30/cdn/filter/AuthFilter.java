@@ -26,6 +26,7 @@ public class AuthFilter implements Filter {
 
         HttpServletRequest req = (HttpServletRequest) request;
         HttpServletResponse resp = (HttpServletResponse) response;
+        req.setCharacterEncoding("UTF-8");
 
         String path = req.getRequestURI().substring(req.getContextPath().length());
         String method = req.getMethod().toUpperCase();

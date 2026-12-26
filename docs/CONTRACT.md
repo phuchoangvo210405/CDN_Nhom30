@@ -32,7 +32,8 @@ Mọi API dưới `/api/*` (trừ `/api/auth/login`) đều yêu cầu đã đă
   - Request JSON: `{"nodeName": "Edge-DN-01", "ipAddress": "127.0.0.1", "port": 9104, "regionId": 1}`
 - `DELETE /api/nodes?id=4` (`ADMIN`) → Xóa Edge Node
 
-### 2.2b. Quản lý Tài khoản (`UserServlet` — chỉ `ADMIN`)
+### 2.2b. Quản lý Tài khoản & Vai trò (`RoleServlet`, `UserServlet`)
+- `GET /api/roles` (`ADMIN`, `OPERATOR`, `VIEWER`) → Danh sách 3 vai trò (`roleId`, `roleName`, `description`) phục vụ dropdown Tạo tài khoản.
 - `GET /api/users` (`ADMIN`) → Danh sách tài khoản (ẩn `passwordHash`, kèm `roleName`).
 - `POST /api/users` (`ADMIN`) → Tạo tài khoản mới (tự băm BCrypt):
   - Request JSON: `{"username": "op2", "password": "123456", "fullName": "Nguyễn Văn A", "role": "OPERATOR"}` (hỗ trợ truyền `roleId` hoặc `role`: `ADMIN`/`OPERATOR`/`VIEWER`).
@@ -152,3 +153,10 @@ Khi nhận gói `ACCESS_LOG`, Server lưu vào bảng `access_logs` và broadcas
    - Khớp → gửi phản hồi `ACK <contentId> SYNCED\n`
    - Lỗi → gửi phản hồi `ACK <contentId> FAILED\n`
 4. Server cập nhật `NodeCacheDAO.upsertStatus(...)` và gọi `CdnWebSocketEndpoint.broadcast("SYNC_STATUS", ...)`.
+
+### 4.4. Chuẩn gói lệnh Cache Purge qua TCP (để Khôi mở rộng khi xóa nội dung trên Origin)
+- Khi Server gửi lệnh xóa cache chủ động xuống EdgeNode qua kênh TCP `9002`:
+  - Header JSON (1 dòng kết thúc bằng `\n`):
+    `{"action": "PURGE", "contentId": 1, "fileName": "demo.txt", "compressedLength": 0}`
+  - *(Lưu ý: gói đẩy file mặc định có `"action": "PUSH"` hoặc bỏ trống `"action"` để tương thích ngược.)*
+- Khi EdgeNode nhận `"action": "PURGE"`: xóa file `demo.txt` và `demo.txt.meta` trong `edge_cache/node_<id>/`, sau đó trả về `ACK <contentId> PURGED\n`.
