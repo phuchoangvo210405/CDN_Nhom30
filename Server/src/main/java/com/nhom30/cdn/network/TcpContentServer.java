@@ -80,8 +80,15 @@ public class TcpContentServer {
 
     private void registerEdgeNode(Socket socket) {
         try {
+            socket.setSoTimeout(3000);
             String line = readLineUtf8(socket.getInputStream());
-            if (line != null && line.startsWith("REGISTER ")) {
+            if (line == null || line.isEmpty() || "PING".equalsIgnoreCase(line)) {
+                // Kết nối probe đo độ trễ TCP (chế độ --real) -> đóng êm, không báo lỗi
+                socket.close();
+                return;
+            }
+            if (line.startsWith("REGISTER ")) {
+                socket.setSoTimeout(0);
                 int nodeId = Integer.parseInt(line.substring("REGISTER ".length()).trim());
                 Socket old = connectedNodes.put(nodeId, socket);
                 if (old != null && !old.isClosed()) {

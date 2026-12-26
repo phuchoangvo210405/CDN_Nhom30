@@ -39,10 +39,18 @@ CDN_Nhom30/
      - `admin` / `123456` (Toàn quyền)
      - `operator` / `123456` (Upload/Phân phối nội dung, xử lý cảnh báo)
      - `viewer` / `123456` (Chỉ xem)
-4. Chạy mô phỏng các Edge Node (truyền tham số: `<nodeId> <nodeName> [serverHost]`):
-   - Node 1 (HCM): `1 Edge-HCM-01 127.0.0.1`
-   - Node 2 (HN): `2 Edge-HN-01 127.0.0.1`
-   - Node 3 (SG): `3 Edge-SG-01 127.0.0.1`
+4. Chạy mô phỏng các Edge Node (`EdgeNodeApp` — truyền tham số `<nodeId> <nodeName> [serverHost] [--sim|--real]`):
+   - **Test trên 1 máy (dữ liệu mô phỏng, mặc định `--sim`):**
+     - Node 1 (HCM): `1 Edge-HCM-01 127.0.0.1`
+     - Node 2 (HN): `2 Edge-HN-01 127.0.0.1`
+     - Node 3 (SG): `3 Edge-SG-01 127.0.0.1`
+   - **Demo nhiều máy trong cùng mạng LAN (đọc CPU/RAM/Latency/Bandwidth thật, thêm `--real`):**
+     - Node 1: `1 Edge-HCM-01 <IP_MAY_SERVER> --real`
+     - Node 2: `2 Edge-HN-01 <IP_MAY_SERVER> --real`
+     - Node 3: `3 Edge-SG-01 <IP_MAY_SERVER> --real`
+5. Chạy mô phỏng lưu lượng truy cập Cache HIT/MISS (`TrafficSimulator` — sau khi đã Upload & Phân phối file):
+   - Tham số: `<nodeId> [serverHost] [udpPort] [requestCount] [intervalMs]`
+   - Ví dụ: `1 127.0.0.1 9001 30 400`
 
 ## Quy ước làm việc Git
 - Không push trực tiếp lên `main`.

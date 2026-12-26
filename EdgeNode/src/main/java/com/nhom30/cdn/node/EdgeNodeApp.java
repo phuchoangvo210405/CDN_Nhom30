@@ -57,7 +57,7 @@ public class EdgeNodeApp {
 
         ContentReceiver contentReceiver = new ContentReceiver(nodeId, serverHost, tcpPort, cacheDir);
         HeartbeatSender heartbeatSender = new HeartbeatSender(
-                nodeId, serverHost, udpPort, realMetricsMode, contentReceiver::getAndResetReceivedBytes);
+                nodeId, serverHost, udpPort, tcpPort, realMetricsMode, contentReceiver::getAndResetReceivedBytes);
 
         heartbeatSender.start();
         contentReceiver.start();

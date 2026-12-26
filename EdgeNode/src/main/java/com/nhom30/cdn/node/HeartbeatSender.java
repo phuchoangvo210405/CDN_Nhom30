@@ -7,6 +7,8 @@ import java.lang.management.ManagementFactory;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -30,6 +32,7 @@ public class HeartbeatSender {
     private final int nodeId;
     private final String serverHost;
     private final int udpPort;
+    private final int tcpPort;
     private final boolean realMetricsMode;
     private final LongSupplier receivedBytesSupplier;
     private final Gson gson = new Gson();
@@ -40,14 +43,20 @@ public class HeartbeatSender {
     private DatagramSocket socket;
 
     public HeartbeatSender(int nodeId, String serverHost, int udpPort) {
-        this(nodeId, serverHost, udpPort, false, () -> 0L);
+        this(nodeId, serverHost, udpPort, 9002, false, () -> 0L);
     }
 
     public HeartbeatSender(int nodeId, String serverHost, int udpPort,
                            boolean realMetricsMode, LongSupplier receivedBytesSupplier) {
+        this(nodeId, serverHost, udpPort, 9002, realMetricsMode, receivedBytesSupplier);
+    }
+
+    public HeartbeatSender(int nodeId, String serverHost, int udpPort, int tcpPort,
+                           boolean realMetricsMode, LongSupplier receivedBytesSupplier) {
         this.nodeId = nodeId;
         this.serverHost = serverHost;
         this.udpPort = udpPort;
+        this.tcpPort = tcpPort;
         this.realMetricsMode = realMetricsMode;
         this.receivedBytesSupplier = receivedBytesSupplier != null ? receivedBytesSupplier : () -> 0L;
         java.lang.management.OperatingSystemMXBean mxBean = ManagementFactory.getOperatingSystemMXBean();
@@ -135,11 +144,21 @@ public class HeartbeatSender {
         return round2(mbps);
     }
 
+    /**
+     * Đo độ trễ thật bằng thời gian bắt tay TCP (3-way handshake) tới cổng TCP của Server.
+     * Tránh lỗi isReachable(1000) bị Windows Firewall chặn ICMP dẫn đến báo ảo ~1000 ms.
+     */
     private int measureRealLatencyMs(InetAddress address) {
         long startNs = System.nanoTime();
-        try {
-            address.isReachable(1000);
+        try (Socket probe = new Socket()) {
+            probe.connect(new InetSocketAddress(address, tcpPort), 1000);
+            probe.getOutputStream().write("PING\n".getBytes(StandardCharsets.UTF_8));
+            probe.getOutputStream().flush();
         } catch (Exception ignored) {
+            try {
+                address.isReachable(500);
+            } catch (Exception ignored2) {
+            }
         }
         long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
         return (int) Math.max(1L, elapsedMs);
