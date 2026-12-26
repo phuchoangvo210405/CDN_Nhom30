@@ -7,9 +7,12 @@
 
     const state = {
         user: null,
+        regions: [],
         nodes: new Map(),
         contents: [],
         alerts: [],
+        users: [],
+        regionTraffic: [],
         report: {
             totalRequests: 0,
             cacheHits: 0,
@@ -137,12 +140,21 @@
         charts.init();
         bindEvents();
 
-        await Promise.all([
+        const initialTasks = [
+            loadRegions(),
             loadNodes(),
             loadContents(),
             loadAlerts(),
-            loadReportSummary()
-        ]);
+            loadReportSummary(),
+            loadTrafficByRegion()
+        ];
+        if (isAdmin()) {
+            initialTasks.push(loadUsers());
+        }
+        await Promise.all(initialTasks);
+
+        // Nạp sẵn lịch sử biểu đồ từ DB cho các node ngay khi mới mở trang
+        await preloadInitialMetricHistory();
 
         setupWebSocket();
     }
@@ -154,19 +166,23 @@
         roleBadge.textContent = u.role;
         roleBadge.className = `role-badge role-${u.role}`;
 
-        const isAdmin = u.role === "ADMIN";
-        const isViewer = u.role === "VIEWER";
+        const admin = u.role === "ADMIN";
+        const viewer = u.role === "VIEWER";
 
-        // Chỉ ADMIN mới được thêm / xóa Edge Node
+        // Chỉ ADMIN mới được thêm / xóa Edge Node và quản lý tài khoản
         const addNodeBtn = document.getElementById("btnOpenAddNode");
         if (addNodeBtn) {
-            addNodeBtn.classList.toggle("d-none", !isAdmin);
+            addNodeBtn.classList.toggle("d-none", !admin);
+        }
+        const usersTabItem = document.getElementById("tab-users-item");
+        if (usersTabItem) {
+            usersTabItem.classList.toggle("d-none", !admin);
         }
 
-        // VIEWER không được upload / phân phối nội dung
+        // VIEWER không được upload / phân phối / xóa nội dung
         const uploadCard = document.getElementById("uploadCard");
         if (uploadCard) {
-            uploadCard.classList.toggle("d-none", isViewer);
+            uploadCard.classList.toggle("d-none", viewer);
         }
     }
 
@@ -193,21 +209,36 @@
             }
         });
 
-        // Resize Chart.js mỗi khi chuyển tab
         document.querySelectorAll('#dashboardTabs button[data-bs-toggle="tab"]').forEach((tabBtn) => {
             tabBtn.addEventListener("shown.bs.tab", () => {
                 charts.resizeAll();
             });
         });
 
-        // Bộ lọc nguồn biểu đồ
-        document.getElementById("chartNodeFilter").addEventListener("change", (e) => {
-            charts.setSelectedNode(e.target.value);
+        // Bộ lọc nguồn biểu đồ -> tự nạp lịch sử từ GET /api/reports/metrics?nodeId=...
+        document.getElementById("chartNodeFilter").addEventListener("change", async (e) => {
+            const key = e.target.value;
+            charts.setSelectedNode(key);
+            if (key === "ALL") {
+                await preloadClusterHistory();
+            } else {
+                await loadMetricHistoryForNode(Number(key));
+            }
+        });
+
+        document.getElementById("btnReloadHistory").addEventListener("click", async () => {
+            const key = document.getElementById("chartNodeFilter").value;
+            if (key === "ALL") {
+                await preloadClusterHistory();
+            } else {
+                await loadMetricHistoryForNode(Number(key));
+            }
+            showToast("Lịch sử biểu đồ", "Đã nạp lại lịch sử hiệu suất gần nhất từ CSDL", "info");
         });
 
         document.getElementById("btnClearCharts").addEventListener("click", () => {
             charts.clearMetricHistory();
-            showToast("Biểu đồ", "Đã xóa lịch sử chuỗi biểu đồ realtime", "info");
+            showToast("Biểu đồ", "Đã xóa lịch sử chuỗi biểu đồ trên màn hình", "info");
         });
 
         document.getElementById("btnRefreshNodes").addEventListener("click", () => loadNodes());
@@ -223,7 +254,10 @@
         document.getElementById("btnRefreshAlerts").addEventListener("click", () => loadAlerts());
 
         // Reports
-        document.getElementById("btnRefreshReport").addEventListener("click", () => loadReportSummary());
+        document.getElementById("btnRefreshReport").addEventListener("click", () => {
+            loadReportSummary();
+            loadTrafficByRegion();
+        });
         document.getElementById("btnExportCsv").addEventListener("click", exportReportCsv);
         document.getElementById("btnPrintReport").addEventListener("click", () => {
             const tsEl = document.getElementById("printTimestamp");
@@ -235,6 +269,112 @@
 
         // Add Node Modal Form (ADMIN)
         document.getElementById("addNodeForm").addEventListener("submit", handleAddNode);
+
+        // Users Management (ADMIN)
+        document.getElementById("btnRefreshUsers").addEventListener("click", () => loadUsers());
+        document.getElementById("addUserForm").addEventListener("submit", handleAddUser);
+    }
+
+    // ==================== Regions (GET /api/regions) ====================
+    async function loadRegions() {
+        try {
+            const { ok, json } = await apiFetch("api/regions");
+            if (!ok || !json.success) return;
+            state.regions = json.data || [];
+            renderRegionOptions();
+        } catch (err) {
+            console.error("[Regions] Lỗi tải danh sách khu vực:", err);
+        }
+    }
+
+    function renderRegionOptions() {
+        const select = document.getElementById("newNodeRegion");
+        if (!select) return;
+        if (state.regions.length === 0) {
+            select.innerHTML = '<option value="">Không có dữ liệu khu vực</option>';
+            return;
+        }
+        select.innerHTML = state.regions.map((r) => `
+            <option value="${r.regionId}">
+                ${escapeHtml(r.regionCode)} — ${escapeHtml(r.regionName)} (${escapeHtml(r.country || "")})
+            </option>
+        `).join("");
+    }
+
+    // ==================== Metric History Preload (GET /api/reports/metrics) ====================
+    async function loadMetricHistoryForNode(nodeId, limit = 30) {
+        if (!nodeId || Number.isNaN(nodeId)) return [];
+        try {
+            const { ok, json } = await apiFetch(`api/reports/metrics?nodeId=${encodeURIComponent(nodeId)}&limit=${limit}`);
+            if (!ok || !json.success || !Array.isArray(json.data)) return [];
+            charts.setHistorySeries(String(nodeId), json.data);
+            return json.data;
+        } catch (err) {
+            console.error(`[Metrics] Lỗi nạp lịch sử node #${nodeId}:`, err);
+            return [];
+        }
+    }
+
+    async function preloadClusterHistory() {
+        const allNodes = Array.from(state.nodes.values());
+        if (allNodes.length === 0) return;
+
+        // Ưu tiên node ONLINE; nếu chưa có node nào ONLINE thì lấy các node có dữ liệu
+        const targetNodes = allNodes.some((n) => n.status === "ONLINE")
+            ? allNodes.filter((n) => n.status === "ONLINE")
+            : allNodes;
+
+        const histories = await Promise.all(targetNodes.map((n) => loadMetricHistoryForNode(n.nodeId, 30)));
+        const nonEmpty = histories.filter((arr) => arr.length > 0);
+        if (nonEmpty.length === 0) return;
+
+        // Nếu chỉ có 1 node có lịch sử -> dùng thẳng làm chuỗi ALL; nếu nhiều node -> tính trung bình theo từng mốc
+        if (nonEmpty.length === 1) {
+            charts.setHistorySeries("ALL", nonEmpty[0]);
+            return;
+        }
+
+        const maxLen = Math.max(...nonEmpty.map((arr) => arr.length));
+        const merged = [];
+        for (let i = 0; i < maxLen; i += 1) {
+            let sumCpu = 0;
+            let sumRam = 0;
+            let sumBw = 0;
+            let sumLat = 0;
+            let count = 0;
+            let recordedAt = null;
+            nonEmpty.forEach((arr) => {
+                const offset = arr.length - maxLen + i;
+                if (offset >= 0 && arr[offset]) {
+                    const m = arr[offset];
+                    sumCpu += Number(m.cpuUsage) || 0;
+                    sumRam += Number(m.ramUsage) || 0;
+                    sumBw += Number(m.bandwidthMbps) || 0;
+                    sumLat += Number(m.latencyMs) || 0;
+                    recordedAt = m.recordedAt || recordedAt;
+                    count += 1;
+                }
+            });
+            if (count > 0) {
+                merged.push({
+                    recordedAt,
+                    cpuUsage: +(sumCpu / count).toFixed(2),
+                    ramUsage: +(sumRam / count).toFixed(2),
+                    bandwidthMbps: +(sumBw).toFixed(2),
+                    latencyMs: Math.round(sumLat / count)
+                });
+            }
+        }
+        charts.setHistorySeries("ALL", merged);
+    }
+
+    async function preloadInitialMetricHistory() {
+        const selected = document.getElementById("chartNodeFilter").value || "ALL";
+        if (selected === "ALL") {
+            await preloadClusterHistory();
+        } else {
+            await loadMetricHistoryForNode(Number(selected));
+        }
     }
 
     // ==================== Edge Nodes ====================
@@ -346,11 +486,12 @@
         }).join("");
 
         tbody.querySelectorAll('[data-action="focus-node"]').forEach((btn) => {
-            btn.addEventListener("click", () => {
+            btn.addEventListener("click", async () => {
                 const id = btn.dataset.id;
                 const select = document.getElementById("chartNodeFilter");
                 select.value = id;
                 charts.setSelectedNode(id);
+                await loadMetricHistoryForNode(Number(id));
                 window.scrollTo({ top: 0, behavior: "smooth" });
             });
         });
@@ -383,6 +524,7 @@
             if (ok && json.success) {
                 e.target.reset();
                 document.getElementById("newNodeIp").value = state.serverIp || "127.0.0.1";
+                renderRegionOptions();
                 const modalEl = document.getElementById("addNodeModal");
                 if (window.bootstrap && modalEl) {
                     const modal = window.bootstrap.Modal.getInstance(modalEl);
@@ -442,7 +584,7 @@
             return;
         }
 
-        const allowDistribute = canModifyContentOrAlerts();
+        const allowModify = canModifyContentOrAlerts();
 
         tbody.innerHTML = state.contents.map((item) => {
             const c = item.content;
@@ -478,10 +620,13 @@
                         </span>
                     </td>
                     <td>${cacheChips}</td>
-                    <td class="text-end no-print">
-                        ${allowDistribute
+                    <td class="text-end no-print text-nowrap">
+                        ${allowModify
                             ? `<button type="button" class="btn btn-sm btn-primary py-1 px-2" data-action="distribute" data-id="${c.contentId}">
                                 <i class="bi bi-send-fill me-1"></i>Phân phối
+                               </button>
+                               <button type="button" class="btn btn-sm btn-outline-danger py-1 px-2 ms-1" data-action="delete-content" data-id="${c.contentId}" data-name="${escapeHtml(c.fileName)}" title="Xóa nội dung khỏi Origin">
+                                <i class="bi bi-trash"></i>
                                </button>`
                             : '<span class="text-muted small">Chỉ xem</span>'}
                     </td>
@@ -501,6 +646,10 @@
 
         tbody.querySelectorAll('[data-action="distribute"]').forEach((btn) => {
             btn.addEventListener("click", () => distributeContent(Number(btn.dataset.id), btn));
+        });
+
+        tbody.querySelectorAll('[data-action="delete-content"]').forEach((btn) => {
+            btn.addEventListener("click", () => deleteContent(Number(btn.dataset.id), btn.dataset.name));
         });
     }
 
@@ -566,6 +715,28 @@
                 btnEl.disabled = false;
                 btnEl.innerHTML = '<i class="bi bi-send-fill me-1"></i>Phân phối';
             }
+        }
+    }
+
+    async function deleteContent(contentId, fileName) {
+        if (!window.confirm(`Xác nhận xóa nội dung "${fileName}" (#${contentId}) khỏi Origin Server?\nMetadata, file gốc và trạng thái cache liên quan cũng sẽ bị xóa.`)) {
+            return;
+        }
+        try {
+            const { ok, json } = await apiFetch(`api/contents?id=${encodeURIComponent(contentId)}`, {
+                method: "DELETE"
+            });
+            if (ok && json.success) {
+                state.contents = state.contents.filter((item) => item.content && item.content.contentId !== contentId);
+                renderContents();
+                loadReportSummary();
+                loadTrafficByRegion();
+                showToast("Đã xóa nội dung", `${fileName} đã bị xóa khỏi Origin Server`, "success");
+            } else {
+                showToast("Lỗi xóa nội dung", json.message || "Không thể xóa nội dung", "danger");
+            }
+        } catch (err) {
+            showToast("Lỗi kết nối", err.message, "danger");
         }
     }
 
@@ -663,11 +834,23 @@
         }
     }
 
+    async function loadTrafficByRegion() {
+        try {
+            const { ok, json } = await apiFetch("api/reports/traffic-by-region");
+            if (!ok || !json.success) return;
+            state.regionTraffic = json.data || [];
+            renderTrafficByRegion();
+        } catch (err) {
+            console.error("[Report] Lỗi tải lưu lượng theo khu vực:", err);
+        }
+    }
+
     function scheduleReportRefresh() {
         if (state.reportRefreshTimer) return;
         state.reportRefreshTimer = setTimeout(() => {
             state.reportRefreshTimer = null;
             loadReportSummary();
+            loadTrafficByRegion();
         }, 1800);
     }
 
@@ -709,6 +892,34 @@
         }
     }
 
+    function renderTrafficByRegion() {
+        const tbody = document.getElementById("regionTrafficBody");
+        charts.updateRegionTrafficChart(state.regionTraffic);
+        if (!tbody) return;
+
+        if (state.regionTraffic.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">Chưa có dữ liệu khu vực</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = state.regionTraffic.map((r) => `
+            <tr>
+                <td>
+                    <span class="badge bg-light text-dark border me-1">${escapeHtml(r.regionCode)}</span>
+                    <span class="fw-semibold">${escapeHtml(r.regionName)}</span>
+                </td>
+                <td class="text-end fw-semibold">${(r.totalRequests || 0).toLocaleString("vi-VN")}</td>
+                <td class="text-end small">
+                    <span class="text-success fw-semibold">${r.cacheHits || 0}</span> /
+                    <span class="text-warning-emphasis fw-semibold">${r.cacheMisses || 0}</span>
+                </td>
+                <td class="text-end fw-semibold text-primary">${formatNumber(r.hitRatePercent || 0, 1)}%</td>
+                <td class="text-end text-muted">${formatBytes(r.totalBytesSent || 0)}</td>
+                <td class="text-end fw-semibold">${formatNumber(r.avgLatencyMs || 0, 1)} ms</td>
+            </tr>
+        `).join("");
+    }
+
     function renderLiveAccessLogs() {
         const tbody = document.getElementById("liveAccessLogsBody");
         const badge = document.getElementById("liveLogCount");
@@ -742,6 +953,113 @@
                 </tr>
             `;
         }).join("");
+    }
+
+    // ==================== User Management (ADMIN ONLY: /api/users) ====================
+    async function loadUsers() {
+        if (!isAdmin()) return;
+        try {
+            const { ok, json } = await apiFetch("api/users");
+            if (!ok || !json.success) return;
+            state.users = json.data || [];
+            renderUsers();
+        } catch (err) {
+            console.error("[Users] Lỗi tải danh sách tài khoản:", err);
+        }
+    }
+
+    function renderUsers() {
+        const tbody = document.getElementById("usersTableBody");
+        if (!tbody) return;
+
+        if (state.users.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Chưa có tài khoản nào.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = state.users.map((u) => {
+            const isSelf = state.user && u.userId === state.user.userId;
+            return `
+                <tr>
+                    <td class="fw-semibold">#${u.userId}</td>
+                    <td><code>${escapeHtml(u.username)}</code></td>
+                    <td class="fw-semibold text-dark">${escapeHtml(u.fullName)}</td>
+                    <td><span class="role-badge role-${escapeHtml(u.roleName)}">${escapeHtml(u.roleName)}</span></td>
+                    <td class="small text-muted">${escapeHtml(formatTime(u.createdAt))}</td>
+                    <td class="text-end no-print">
+                        ${isSelf
+                            ? '<span class="badge bg-light text-secondary border">Đang đăng nhập</span>'
+                            : `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" data-action="delete-user" data-id="${u.userId}" data-name="${escapeHtml(u.username)}">
+                                <i class="bi bi-trash me-1"></i>Xóa
+                               </button>`}
+                    </td>
+                </tr>
+            `;
+        }).join("");
+
+        tbody.querySelectorAll('[data-action="delete-user"]').forEach((btn) => {
+            btn.addEventListener("click", () => deleteUser(Number(btn.dataset.id), btn.dataset.name));
+        });
+    }
+
+    async function handleAddUser(e) {
+        e.preventDefault();
+        const errBox = document.getElementById("addUserError");
+        const submitBtn = document.getElementById("addUserSubmitBtn");
+        errBox.classList.add("d-none");
+
+        const payload = {
+            username: document.getElementById("newUserUsername").value.trim(),
+            fullName: document.getElementById("newUserFullName").value.trim(),
+            password: document.getElementById("newUserPassword").value,
+            role: document.getElementById("newUserRole").value
+        };
+
+        submitBtn.disabled = true;
+        try {
+            const { ok, json } = await apiFetch("api/users", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            if (ok && json.success) {
+                e.target.reset();
+                const modalEl = document.getElementById("addUserModal");
+                if (window.bootstrap && modalEl) {
+                    const modal = window.bootstrap.Modal.getInstance(modalEl);
+                    if (modal) modal.hide();
+                }
+                showToast("Tài khoản", `Đã tạo tài khoản ${payload.username} (${payload.role})`, "success");
+                await loadUsers();
+            } else {
+                errBox.textContent = json.message || "Không thể tạo tài khoản";
+                errBox.classList.remove("d-none");
+            }
+        } catch (err) {
+            errBox.textContent = "Lỗi kết nối máy chủ";
+            errBox.classList.remove("d-none");
+        } finally {
+            submitBtn.disabled = false;
+        }
+    }
+
+    async function deleteUser(userId, username) {
+        if (!window.confirm(`Xác nhận xóa tài khoản "${username}" (#${userId})?`)) {
+            return;
+        }
+        try {
+            const { ok, json } = await apiFetch(`api/users?id=${encodeURIComponent(userId)}`, {
+                method: "DELETE"
+            });
+            if (ok && json.success) {
+                showToast("Tài khoản", `Đã xóa tài khoản ${username}`, "success");
+                await loadUsers();
+            } else {
+                showToast("Lỗi xóa tài khoản", json.message || "Không xóa được tài khoản", "danger");
+            }
+        } catch (err) {
+            showToast("Lỗi kết nối", err.message, "danger");
+        }
     }
 
     // ==================== KPI Cards ====================
@@ -902,7 +1220,19 @@
             );
         });
 
-        // 4. ALERT: cảnh báo CRITICAL / WARNING realtime
+        // 4. CONTENT_DELETED: đồng bộ tức thì danh sách nội dung khi 1 tab xóa file trên Origin
+        wsClient.on("CONTENT_DELETED", (d) => {
+            if (!d || !d.contentId) return;
+            const before = state.contents.length;
+            state.contents = state.contents.filter((item) => item.content && item.content.contentId !== d.contentId);
+            if (state.contents.length !== before) {
+                renderContents();
+            }
+            scheduleReportRefresh();
+            showToast("Nội dung đã xóa", `${d.fileName || "Content #" + d.contentId} đã bị xóa khỏi Origin`, "warning");
+        });
+
+        // 5. ALERT: cảnh báo CRITICAL / WARNING realtime
         wsClient.on("ALERT", (d, envelope) => {
             if (!d) return;
             const alertObj = {
@@ -915,7 +1245,6 @@
                 createdAt: formatTime(envelope.timestamp || Date.now())
             };
 
-            // Tránh trùng lặp nếu đã tồn tại alertId
             const existsIdx = state.alerts.findIndex((a) => a.alertId === alertObj.alertId);
             if (existsIdx >= 0) {
                 state.alerts[existsIdx] = alertObj;
@@ -933,7 +1262,7 @@
             );
         });
 
-        // 5. ACCESS_LOG: cập nhật biểu đồ Cache HIT/MISS và luồng log realtime
+        // 6. ACCESS_LOG: cập nhật biểu đồ Cache HIT/MISS và luồng log realtime
         wsClient.on("ACCESS_LOG", (d, envelope) => {
             if (!d) return;
             const r = state.report;
@@ -964,7 +1293,6 @@
             renderLiveAccessLogs();
             updateKpiCards();
 
-            // Debounce đồng bộ lại avgHitLatencyMs, avgMissLatencyMs, topContents từ DB
             scheduleReportRefresh();
         });
 
@@ -997,25 +1325,35 @@
         lines.push(["Độ trễ TB MISS (ms)", r.avgMissLatencyMs || 0].map(csvCell).join(","));
         lines.push("");
 
-        lines.push(["=== 2. DANH SÁCH EDGE NODES ==="].map(csvCell).join(","));
-        lines.push(["Node ID", "Tên Node", "Khu vực", "Trạng thái", "CPU (%)", "RAM (%)", "Bandwidth (Mbps)", "Latency (ms)", "Heartbeat cuối"].map(csvCell).join(","));
+        lines.push(["=== 2. LƯU LƯỢNG THEO KHU VỰC ==="].map(csvCell).join(","));
+        lines.push(["Mã khu vực", "Tên khu vực", "Tổng Req", "Cache HIT", "Cache MISS", "Tỷ lệ HIT (%)", "Lưu lượng (Bytes)", "Latency TB (ms)"].map(csvCell).join(","));
+        state.regionTraffic.forEach((rg) => {
+            lines.push([
+                rg.regionCode, rg.regionName, rg.totalRequests, rg.cacheHits, rg.cacheMisses,
+                rg.hitRatePercent, rg.totalBytesSent, rg.avgLatencyMs
+            ].map(csvCell).join(","));
+        });
+        lines.push("");
+
+        lines.push(["=== 3. DANH SÁCH EDGE NODES ==="].map(csvCell).join(","));
+        lines.push(["Node ID", "Tên Node", "IP:Port", "Khu vực", "Trạng thái", "CPU (%)", "RAM (%)", "Bandwidth (Mbps)", "Latency (ms)", "Heartbeat cuối"].map(csvCell).join(","));
         state.nodes.forEach((n) => {
             lines.push([
-                n.nodeId, n.nodeName, n.regionCode || "-", n.status,
+                n.nodeId, n.nodeName, `${n.ipAddress || "-"}:${n.port || "-"}`, n.regionCode || "-", n.status,
                 n.cpuUsage ?? "-", n.ramUsage ?? "-", n.bandwidthMbps ?? "-", n.latencyMs ?? "-",
                 formatTime(n.lastHeartbeat)
             ].map(csvCell).join(","));
         });
         lines.push("");
 
-        lines.push(["=== 3. TOP NỘI DUNG PHỔ BIẾN ==="].map(csvCell).join(","));
+        lines.push(["=== 4. TOP NỘI DUNG PHỔ BIẾN ==="].map(csvCell).join(","));
         lines.push(["Content ID", "Tên file", "Số lượt truy cập", "Lưu lượng (Bytes)"].map(csvCell).join(","));
         (r.topContents || []).forEach((item) => {
             lines.push([item.contentId, item.fileName, item.requestCount, item.bytesSent].map(csvCell).join(","));
         });
         lines.push("");
 
-        lines.push(["=== 4. CẢNH BÁO GẦN NHẤT ==="].map(csvCell).join(","));
+        lines.push(["=== 5. CẢNH BÁO GẦN NHẤT ==="].map(csvCell).join(","));
         lines.push(["Alert ID", "Thời gian", "Mức độ", "Node", "Nội dung", "Đã xử lý"].map(csvCell).join(","));
         state.alerts.slice(0, 30).forEach((a) => {
             lines.push([
