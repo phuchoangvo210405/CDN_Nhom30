@@ -102,15 +102,27 @@ public class TcpContentServer {
 
     /**
      * Phân phối file bất đồng bộ tới danh sách các EdgeNode đang ONLINE.
-     * ContentServlet của Phúc sẽ gọi hàm này để không chặn HTTP request.
+     * Nén GZIP 1 lần duy nhất rồi đẩy song song tới tất cả node để tiết kiệm CPU.
      */
     public void distributeContentAsync(Content content, Path originFile, List<CdnNode> targetNodes) {
-        for (CdnNode node : targetNodes) {
-            distributionPool.submit(() -> pushToNode(node, content, originFile));
-        }
+        distributionPool.submit(() -> {
+            byte[] gzipBytes;
+            try {
+                gzipBytes = compressFileToGzip(originFile);
+            } catch (IOException e) {
+                System.err.println("[TCP] Lỗi nén GZIP file " + content.getFileName() + ": " + e.getMessage());
+                for (CdnNode node : targetNodes) {
+                    updateAndBroadcastStatus(node.getNodeId(), content, "FAILED");
+                }
+                return;
+            }
+            for (CdnNode node : targetNodes) {
+                distributionPool.submit(() -> pushToNode(node, content, gzipBytes));
+            }
+        });
     }
 
-    private void pushToNode(CdnNode node, Content content, Path originFile) {
+    private void pushToNode(CdnNode node, Content content, byte[] gzipBytes) {
         Socket socket = connectedNodes.get(node.getNodeId());
         if (socket == null || socket.isClosed() || !socket.isConnected()) {
             updateAndBroadcastStatus(node.getNodeId(), content, "FAILED");
@@ -120,8 +132,6 @@ public class TcpContentServer {
         // Đồng bộ theo từng socket để không ghi chồng byte khi đẩy 2 file cùng lúc
         synchronized (socket) {
             try {
-                byte[] gzipBytes = compressFileToGzip(originFile);
-
                 Map<String, Object> header = new LinkedHashMap<>();
                 header.put("contentId", content.getContentId());
                 header.put("fileName", content.getFileName());

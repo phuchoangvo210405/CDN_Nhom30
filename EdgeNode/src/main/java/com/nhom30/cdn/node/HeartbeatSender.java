@@ -1,7 +1,9 @@
 package com.nhom30.cdn.node;
 
 import com.google.gson.Gson;
+import com.sun.management.OperatingSystemMXBean;
 
+import java.lang.management.ManagementFactory;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -12,34 +14,53 @@ import java.util.Random;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /**
  * Gửi gói tin UDP Heartbeat định kỳ mỗi 2 giây tới Control Server (cổng 9001).
+ * Hỗ trợ 2 chế độ:
+ *  - REAL (--real): Đọc CPU/RAM thật từ OperatingSystemMXBean, đo Latency thật tới Server và Bandwidth thật.
+ *  - SIMULATED (mặc định / --sim): Sinh dữ liệu mô phỏng để test nhiều node trên cùng 1 máy.
  * Phụ trách chính: Võ Nguyễn Đăng Khôi.
  */
 public class HeartbeatSender {
 
+    private static final int INTERVAL_SECONDS = 2;
+
     private final int nodeId;
     private final String serverHost;
     private final int udpPort;
+    private final boolean realMetricsMode;
+    private final LongSupplier receivedBytesSupplier;
     private final Gson gson = new Gson();
     private final Random random = new Random();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    private final OperatingSystemMXBean osBean;
 
     private DatagramSocket socket;
 
     public HeartbeatSender(int nodeId, String serverHost, int udpPort) {
+        this(nodeId, serverHost, udpPort, false, () -> 0L);
+    }
+
+    public HeartbeatSender(int nodeId, String serverHost, int udpPort,
+                           boolean realMetricsMode, LongSupplier receivedBytesSupplier) {
         this.nodeId = nodeId;
         this.serverHost = serverHost;
         this.udpPort = udpPort;
+        this.realMetricsMode = realMetricsMode;
+        this.receivedBytesSupplier = receivedBytesSupplier != null ? receivedBytesSupplier : () -> 0L;
+        java.lang.management.OperatingSystemMXBean mxBean = ManagementFactory.getOperatingSystemMXBean();
+        this.osBean = (mxBean instanceof OperatingSystemMXBean) ? (OperatingSystemMXBean) mxBean : null;
     }
 
     public void start() {
         try {
             socket = new DatagramSocket();
             InetAddress address = InetAddress.getByName(serverHost);
-            scheduler.scheduleAtFixedRate(() -> sendOnce(address), 0, 2, TimeUnit.SECONDS);
-            System.out.println("[HeartbeatSender] Đã bắt đầu gửi UDP Heartbeat mỗi 2 giây.");
+            scheduler.scheduleAtFixedRate(() -> sendOnce(address), 0, INTERVAL_SECONDS, TimeUnit.SECONDS);
+            System.out.println("[HeartbeatSender] Đã bắt đầu gửi UDP Heartbeat mỗi " + INTERVAL_SECONDS
+                    + " giây (Chế độ: " + (realMetricsMode ? "DỮ LIỆU THẬT" : "MÔ PHỎNG") + ").");
         } catch (Exception e) {
             System.err.println("[HeartbeatSender] Lỗi khởi tạo: " + e.getMessage());
         }
@@ -47,13 +68,29 @@ public class HeartbeatSender {
 
     private void sendOnce(InetAddress address) {
         try {
-            // TODO (Khôi): Có thể lấy thông số CPU/RAM thật từ OperatingSystemMXBean nếu muốn
+            double cpu;
+            double ram;
+            double bandwidth;
+            int latency;
+
+            if (realMetricsMode) {
+                cpu = readRealCpuPercent();
+                ram = readRealRamPercent();
+                bandwidth = readRealBandwidthMbps();
+                latency = measureRealLatencyMs(address);
+            } else {
+                cpu = round2(15 + random.nextDouble() * 55);
+                ram = round2(30 + random.nextDouble() * 45);
+                bandwidth = round2(50 + random.nextDouble() * 150);
+                latency = 10 + random.nextInt(35);
+            }
+
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("nodeId", nodeId);
-            payload.put("cpu", round2(15 + random.nextDouble() * 55));
-            payload.put("ram", round2(30 + random.nextDouble() * 45));
-            payload.put("bandwidth", round2(50 + random.nextDouble() * 150));
-            payload.put("latency", 10 + random.nextInt(35));
+            payload.put("cpu", cpu);
+            payload.put("ram", ram);
+            payload.put("bandwidth", bandwidth);
+            payload.put("latency", latency);
             payload.put("timestamp", System.currentTimeMillis());
 
             byte[] data = gson.toJson(payload).getBytes(StandardCharsets.UTF_8);
@@ -62,6 +99,50 @@ public class HeartbeatSender {
         } catch (Exception e) {
             System.err.println("[HeartbeatSender] Gửi UDP thất bại: " + e.getMessage());
         }
+    }
+
+    private double readRealCpuPercent() {
+        if (osBean == null) {
+            return 0.0;
+        }
+        double load = osBean.getCpuLoad();
+        if (load < 0) {
+            load = osBean.getProcessCpuLoad();
+        }
+        if (load < 0) {
+            return 0.0;
+        }
+        return round2(Math.min(100.0, load * 100.0));
+    }
+
+    private double readRealRamPercent() {
+        if (osBean == null) {
+            return 0.0;
+        }
+        long total = osBean.getTotalMemorySize();
+        long free = osBean.getFreeMemorySize();
+        if (total <= 0) {
+            return 0.0;
+        }
+        double usedPercent = ((double) (total - free) / total) * 100.0;
+        return round2(Math.max(0.0, Math.min(100.0, usedPercent)));
+    }
+
+    private double readRealBandwidthMbps() {
+        long bytesInWindow = receivedBytesSupplier.getAsLong();
+        // Đổi byte nhận được trong 2 giây sang Mbps (1 byte = 8 bit, 1 Mbps = 1,000,000 bit/s)
+        double mbps = (bytesInWindow * 8.0) / (INTERVAL_SECONDS * 1_000_000.0);
+        return round2(mbps);
+    }
+
+    private int measureRealLatencyMs(InetAddress address) {
+        long startNs = System.nanoTime();
+        try {
+            address.isReachable(1000);
+        } catch (Exception ignored) {
+        }
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+        return (int) Math.max(1L, elapsedMs);
     }
 
     private double round2(double value) {
