@@ -38,8 +38,11 @@ public class TrafficSimulator {
         System.setErr(new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8));
 
         int nodeId = args.length > 0 ? Integer.parseInt(args[0]) : 1;
-        String serverHost = args.length > 1 ? args[1] : "127.0.0.1";
         int udpPort = args.length > 2 ? Integer.parseInt(args[2]) : 9001;
+        String rawHost = args.length > 1 ? args[1].trim() : "";
+        String serverHost = (rawHost.isEmpty() || "auto".equalsIgnoreCase(rawHost))
+                ? NetworkUtil.discoverServerIp(udpPort)
+                : rawHost;
         int requestCount = args.length > 3 ? Integer.parseInt(args[3]) : 30;
         int intervalMs = args.length > 4 ? Integer.parseInt(args[4]) : 400;
 

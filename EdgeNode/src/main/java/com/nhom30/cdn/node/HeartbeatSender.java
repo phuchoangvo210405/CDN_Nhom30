@@ -96,6 +96,7 @@ public class HeartbeatSender {
 
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("nodeId", nodeId);
+            payload.put("ipAddress", NetworkUtil.detectLocalLanIp());
             payload.put("cpu", cpu);
             payload.put("ram", ram);
             payload.put("bandwidth", bandwidth);

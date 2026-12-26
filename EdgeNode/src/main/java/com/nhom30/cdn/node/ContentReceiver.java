@@ -50,30 +50,40 @@ public class ContentReceiver {
         while (running) {
             try {
                 Files.createDirectories(cacheDir);
-                socket = new Socket(serverHost, tcpPort);
-                OutputStream os = socket.getOutputStream();
-                os.write(("REGISTER " + nodeId + "\n").getBytes(StandardCharsets.UTF_8));
-                os.flush();
-                System.out.println("[ContentReceiver] Đã kết nối TCP tới Server " + serverHost + ":" + tcpPort);
-
-                DataInputStream dis = new DataInputStream(socket.getInputStream());
-                while (running && !socket.isClosed()) {
-                    String headerLine = readLineUtf8(dis);
-                    if (headerLine == null) {
-                        break;
-                    }
-                    FileHeader header = gson.fromJson(headerLine, FileHeader.class);
-                    byte[] compressed = new byte[header.compressedLength];
-                    dis.readFully(compressed);
-                    receivedBytesCounter.addAndGet(compressed.length);
-
-                    boolean valid = decompressAndVerify(header, compressed);
-                    String ack = "ACK " + header.contentId + " " + (valid ? "SYNCED" : "FAILED") + "\n";
-                    os.write(ack.getBytes(StandardCharsets.UTF_8));
+                try (Socket conn = new Socket(serverHost, tcpPort)) {
+                    this.socket = conn;
+                    OutputStream os = conn.getOutputStream();
+                    os.write(("REGISTER " + nodeId + "\n").getBytes(StandardCharsets.UTF_8));
                     os.flush();
+                    System.out.println("[ContentReceiver] Đã kết nối TCP tới Server " + serverHost + ":" + tcpPort);
 
-                    System.out.println("[ContentReceiver] File " + header.fileName
-                            + " (v" + header.version + ") -> " + (valid ? "SYNCED (SHA-256 khớp)" : "FAILED (Sai SHA-256)"));
+                    DataInputStream dis = new DataInputStream(conn.getInputStream());
+                    while (running && !conn.isClosed()) {
+                        String headerLine = readLineUtf8(dis);
+                        if (headerLine == null) {
+                            break;
+                        }
+                        FileHeader header = gson.fromJson(headerLine, FileHeader.class);
+                        byte[] compressed = new byte[header.compressedLength];
+                        dis.readFully(compressed);
+                        receivedBytesCounter.addAndGet(compressed.length);
+
+                        boolean valid = decompressAndVerify(header, compressed);
+                        String ack = "ACK " + header.contentId + " " + (valid ? "SYNCED" : "FAILED") + "\n";
+                        os.write(ack.getBytes(StandardCharsets.UTF_8));
+                        os.flush();
+
+                        System.out.println("[ContentReceiver] File " + header.fileName
+                                + " (v" + header.version + ") -> " + (valid ? "SYNCED (SHA-256 khớp)" : "FAILED (Sai SHA-256)"));
+                    }
+                } finally {
+                    this.socket = null;
+                }
+
+                // Server đã đóng kết nối (VD: restart Server hoặc có 2 EdgeNode cùng nodeId) -> chờ 3s trước khi thử lại
+                if (running) {
+                    System.err.println("[ContentReceiver] Server đã đóng kênh TCP, thử kết nối lại sau 3s...");
+                    Thread.sleep(3000);
                 }
             } catch (Exception e) {
                 if (running) {

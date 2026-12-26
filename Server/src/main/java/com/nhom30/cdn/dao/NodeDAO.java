@@ -111,6 +111,19 @@ public class NodeDAO {
         }
     }
 
+    public void updateHeartbeat(int nodeId, String ipAddress) throws SQLException {
+        String sql = "UPDATE nodes SET status = 'ONLINE', ip_address = ?, last_heartbeat = NOW() WHERE node_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, ipAddress);
+            ps.setInt(2, nodeId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            // Nếu trùng cặp unique (ip_address, port) với node khác, vẫn cập nhật heartbeat bình thường
+            updateHeartbeat(nodeId);
+        }
+    }
+
     public void updateStatus(int nodeId, String status) throws SQLException {
         String sql = "UPDATE nodes SET status = ? WHERE node_id = ?";
         try (Connection conn = DBConnection.getConnection();
