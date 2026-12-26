@@ -64,6 +64,19 @@ public class ContentReceiver {
                             break;
                         }
                         FileHeader header = gson.fromJson(headerLine, FileHeader.class);
+                        if (header == null) {
+                            continue;
+                        }
+                        if ("PURGE".equalsIgnoreCase(header.action)) {
+                            boolean purged = purgeCachedFile(header.fileName);
+                            String ack = "ACK " + header.contentId + " " + (purged ? "PURGED" : "FAILED") + "\n";
+                            os.write(ack.getBytes(StandardCharsets.UTF_8));
+                            os.flush();
+                            System.out.println("[ContentReceiver] PURGE cache file " + header.fileName
+                                    + " (contentId=" + header.contentId + ") -> " + (purged ? "PURGED (đã xóa file & .meta)" : "FAILED"));
+                            continue;
+                        }
+
                         byte[] compressed = new byte[header.compressedLength];
                         dis.readFully(compressed);
                         receivedBytesCounter.addAndGet(compressed.length);
@@ -73,8 +86,13 @@ public class ContentReceiver {
                         os.write(ack.getBytes(StandardCharsets.UTF_8));
                         os.flush();
 
+                        String gzipInfo = header.originalLength > 0
+                                ? (" | GZIP: " + header.compressedLength + "/" + header.originalLength
+                                + " bytes, tiết kiệm " + header.compressionSavedPercent + "%")
+                                : "";
                         System.out.println("[ContentReceiver] File " + header.fileName
-                                + " (v" + header.version + ") -> " + (valid ? "SYNCED (SHA-256 khớp)" : "FAILED (Sai SHA-256)"));
+                                + " (v" + header.version + ") -> "
+                                + (valid ? "SYNCED (SHA-256 khớp" + gzipInfo + ")" : "FAILED (Sai SHA-256)"));
                     }
                 } finally {
                     this.socket = null;
@@ -95,6 +113,21 @@ public class ContentReceiver {
                     }
                 }
             }
+        }
+    }
+
+    private boolean purgeCachedFile(String fileName) {
+        if (fileName == null || fileName.isBlank()) {
+            return false;
+        }
+        try {
+            String safeFileName = Path.of(fileName).getFileName().toString();
+            Files.deleteIfExists(cacheDir.resolve(safeFileName));
+            Files.deleteIfExists(cacheDir.resolve(safeFileName + ".meta"));
+            return true;
+        } catch (IOException e) {
+            System.err.println("[ContentReceiver] Lỗi xóa cache file " + fileName + ": " + e.getMessage());
+            return false;
         }
     }
 
@@ -175,13 +208,16 @@ public class ContentReceiver {
     }
 
     private static class FileHeader {
+        String action;
         int contentId;
         String fileName;
         String checksumSha256;
         boolean isDynamic;
         int ttlSeconds;
         int version;
+        long originalLength;
         int compressedLength;
+        double compressionSavedPercent;
     }
 
     public static class CacheMetadata {

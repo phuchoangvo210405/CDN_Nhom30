@@ -109,30 +109,85 @@ public class TcpContentServer {
 
     /**
      * Phân phối file bất đồng bộ tới danh sách các EdgeNode đang ONLINE.
-     * Nén GZIP 1 lần duy nhất rồi đẩy song song tới tất cả node để tiết kiệm CPU.
+     * Nén GZIP 1 lần duy nhất, tính tỷ lệ nén (dung lượng gốc vs sau nén) rồi đẩy song song tới tất cả node.
      */
     public void distributeContentAsync(Content content, Path originFile, List<CdnNode> targetNodes) {
         distributionPool.submit(() -> {
+            long originalLength;
             byte[] gzipBytes;
             try {
+                originalLength = Files.size(originFile);
                 gzipBytes = compressFileToGzip(originFile);
             } catch (IOException e) {
                 System.err.println("[TCP] Lỗi nén GZIP file " + content.getFileName() + ": " + e.getMessage());
                 for (CdnNode node : targetNodes) {
-                    updateAndBroadcastStatus(node.getNodeId(), content, "FAILED");
+                    updateAndBroadcastStatus(node.getNodeId(), content, "FAILED", 0L, 0L, 0.0);
                 }
                 return;
             }
+            long compressedLength = gzipBytes.length;
+            double savedPercent = originalLength > 0
+                    ? Math.round((1.0 - (double) compressedLength / originalLength) * 10000.0) / 100.0
+                    : 0.0;
+            System.out.println("[TCP] Nén GZIP " + content.getFileName()
+                    + ": gốc=" + originalLength + " bytes -> nén=" + compressedLength
+                    + " bytes (tiết kiệm " + savedPercent + "%)");
+
             for (CdnNode node : targetNodes) {
-                distributionPool.submit(() -> pushToNode(node, content, gzipBytes));
+                distributionPool.submit(() -> pushToNode(node, content, gzipBytes, originalLength, savedPercent));
             }
         });
     }
 
-    private void pushToNode(CdnNode node, Content content, byte[] gzipBytes) {
+    /**
+     * Gửi lệnh Cache Purge / Invalidate qua TCP tới tất cả Edge Node đang kết nối
+     * khi nội dung bị xóa trên Origin Server.
+     */
+    public void purgeContentAsync(int contentId, String fileName) {
+        for (Map.Entry<Integer, Socket> entry : connectedNodes.entrySet()) {
+            int nodeId = entry.getKey();
+            Socket socket = entry.getValue();
+            distributionPool.submit(() -> purgeOnNode(nodeId, socket, contentId, fileName));
+        }
+    }
+
+    private void purgeOnNode(int nodeId, Socket socket, int contentId, String fileName) {
+        if (socket == null || socket.isClosed() || !socket.isConnected()) {
+            return;
+        }
+        synchronized (socket) {
+            try {
+                Map<String, Object> header = new LinkedHashMap<>();
+                header.put("action", "PURGE");
+                header.put("contentId", contentId);
+                header.put("fileName", fileName);
+                header.put("compressedLength", 0);
+
+                DataOutputStream dos = new DataOutputStream(socket.getOutputStream());
+                dos.write((JsonUtil.toJson(header) + "\n").getBytes(StandardCharsets.UTF_8));
+                dos.flush();
+
+                String ack = readLineUtf8(socket.getInputStream());
+                String status = (ack != null && ack.contains("PURGED")) ? "PURGED" : "FAILED";
+                System.out.println("[TCP] Cache Purge file " + fileName + " trên Node #" + nodeId + " -> " + status);
+
+                Map<String, Object> wsData = new LinkedHashMap<>();
+                wsData.put("nodeId", nodeId);
+                wsData.put("contentId", contentId);
+                wsData.put("fileName", fileName);
+                wsData.put("cacheStatus", status);
+                CdnWebSocketEndpoint.broadcast("SYNC_STATUS", wsData);
+            } catch (Exception e) {
+                System.err.println("[TCP] Lỗi gửi lệnh Purge tới Node #" + nodeId + ": " + e.getMessage());
+                connectedNodes.remove(nodeId);
+            }
+        }
+    }
+
+    private void pushToNode(CdnNode node, Content content, byte[] gzipBytes, long originalLength, double savedPercent) {
         Socket socket = connectedNodes.get(node.getNodeId());
         if (socket == null || socket.isClosed() || !socket.isConnected()) {
-            updateAndBroadcastStatus(node.getNodeId(), content, "FAILED");
+            updateAndBroadcastStatus(node.getNodeId(), content, "FAILED", originalLength, gzipBytes.length, savedPercent);
             return;
         }
 
@@ -140,13 +195,16 @@ public class TcpContentServer {
         synchronized (socket) {
             try {
                 Map<String, Object> header = new LinkedHashMap<>();
+                header.put("action", "SYNC");
                 header.put("contentId", content.getContentId());
                 header.put("fileName", content.getFileName());
                 header.put("checksumSha256", content.getChecksumSha256());
                 header.put("isDynamic", content.isDynamic());
                 header.put("ttlSeconds", content.getTtlSeconds());
                 header.put("version", content.getVersion());
+                header.put("originalLength", originalLength);
                 header.put("compressedLength", gzipBytes.length);
+                header.put("compressionSavedPercent", savedPercent);
 
                 DataOutputStream dos = new DataOutputStream(socket.getOutputStream());
                 dos.write((JsonUtil.toJson(header) + "\n").getBytes(StandardCharsets.UTF_8));
@@ -156,11 +214,11 @@ public class TcpContentServer {
                 // Đọc phản hồi ACK từ EdgeNode: "ACK <contentId> SYNCED" hoặc "ACK <contentId> FAILED"
                 String ack = readLineUtf8(socket.getInputStream());
                 String status = (ack != null && ack.contains("SYNCED")) ? "SYNCED" : "FAILED";
-                updateAndBroadcastStatus(node.getNodeId(), content, status);
+                updateAndBroadcastStatus(node.getNodeId(), content, status, originalLength, gzipBytes.length, savedPercent);
             } catch (Exception e) {
                 System.err.println("[TCP] Lỗi đẩy file tới Node #" + node.getNodeId() + ": " + e.getMessage());
                 connectedNodes.remove(node.getNodeId());
-                updateAndBroadcastStatus(node.getNodeId(), content, "FAILED");
+                updateAndBroadcastStatus(node.getNodeId(), content, "FAILED", originalLength, gzipBytes.length, savedPercent);
             }
         }
     }
@@ -182,7 +240,8 @@ public class TcpContentServer {
         return baos.toByteArray();
     }
 
-    private void updateAndBroadcastStatus(int nodeId, Content content, String status) {
+    private void updateAndBroadcastStatus(int nodeId, Content content, String status,
+                                          long originalLength, long compressedLength, double savedPercent) {
         try {
             nodeCacheDAO.upsertStatus(nodeId, content.getContentId(), status);
         } catch (Exception e) {
@@ -193,6 +252,9 @@ public class TcpContentServer {
         wsData.put("contentId", content.getContentId());
         wsData.put("fileName", content.getFileName());
         wsData.put("cacheStatus", status);
+        wsData.put("originalLength", originalLength);
+        wsData.put("compressedLength", compressedLength);
+        wsData.put("compressionSavedPercent", savedPercent);
         CdnWebSocketEndpoint.broadcast("SYNC_STATUS", wsData);
     }
 
