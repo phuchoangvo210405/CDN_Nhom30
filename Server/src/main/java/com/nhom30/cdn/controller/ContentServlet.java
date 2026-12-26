@@ -111,12 +111,18 @@ public class ContentServlet extends HttpServlet {
                 }
             }
 
+            // Gửi lệnh Cache Purge / Invalidate qua TCP tới tất cả Edge Node đang kết nối
+            TcpContentServer tcpServer = TcpContentServer.getInstance();
+            if (tcpServer != null) {
+                tcpServer.purgeContentAsync(contentId, existing.getFileName());
+            }
+
             Map<String, Object> wsData = new LinkedHashMap<>();
             wsData.put("contentId", contentId);
             wsData.put("fileName", existing.getFileName());
             CdnWebSocketEndpoint.broadcast("CONTENT_DELETED", wsData);
 
-            JsonUtil.sendMessage(resp, HttpServletResponse.SC_OK, true, "Đã xóa nội dung khỏi Origin Server");
+            JsonUtil.sendMessage(resp, HttpServletResponse.SC_OK, true, "Đã xóa nội dung khỏi Origin Server và gửi lệnh Purge tới các Edge Node");
         } catch (NumberFormatException e) {
             JsonUtil.sendError(resp, HttpServletResponse.SC_BAD_REQUEST, "Tham số id không hợp lệ");
         } catch (Exception e) {
