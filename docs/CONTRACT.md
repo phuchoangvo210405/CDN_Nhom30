@@ -8,7 +8,7 @@ Tài liệu này chốt chung toàn bộ **REST API**, **WebSocket Event**, và 
 | Dịch vụ | Giao thức | Cổng mặc định | Mô tả |
 | --- | --- | :---: | --- |
 | Tomcat Web / REST / WebSocket | HTTP / WS | `8080` | Context path: `/Server` |
-| Heartbeat Server | UDP | `9001` | Nhận nhịp tim + thông số CPU/RAM/BW/Latency từ EdgeNode mỗi 2 giây |
+| Heartbeat & Access Log Server | UDP | `9001` | Nhận nhịp tim + thông số CPU/RAM/BW/Latency (mỗi 2s) và gói `ACCESS_LOG` từ EdgeNode |
 | Content Distribution Server | TCP | `9002` | Kết nối đồng bộ file (GZIP + SHA-256) từ Server xuống EdgeNode |
 
 ---
@@ -73,7 +73,7 @@ Mọi API dưới `/api/*` (trừ `/api/auth/login`) đều yêu cầu đã đă
 - **Cấu trúc bản tin JSON thống nhất:**
   ```json
   {
-    "type": "METRIC_UPDATE | SYNC_STATUS | ALERT | NODE_STATUS",
+    "type": "METRIC_UPDATE | SYNC_STATUS | ALERT | NODE_STATUS | ACCESS_LOG",
     "timestamp": 1734840600000,
     "data": {}
   }
@@ -81,8 +81,9 @@ Mọi API dưới `/api/*` (trừ `/api/auth/login`) đều yêu cầu đã đă
 - **Các loại `type`:**
   1. `METRIC_UPDATE`: `{"nodeId": 1, "nodeName": "Edge-HCM-01", "status": "ONLINE", "cpu": 42.5, "ram": 61.0, "bandwidth": 120.4, "latency": 18}`
   2. `SYNC_STATUS`: `{"nodeId": 1, "contentId": 2, "fileName": "video.mp4", "cacheStatus": "SYNCED"}`
-  3. `ALERT`: `{"alertId": 10, "nodeId": 2, "nodeName": "Edge-HN-01", "severity": "CRITICAL", "message": "Node mất kết nối quá 6 giây"}`
+  3. `ALERT`: `{"alertId": 10, "nodeId": 2, "nodeName": "Edge-HN-01", "severity": "CRITICAL | WARNING", "message": "Node mất kết nối quá 6 giây"}`
   4. `NODE_STATUS`: `{"nodeId": 2, "status": "OFFLINE"}`
+  5. `ACCESS_LOG`: `{"nodeId": 1, "contentId": 2, "clientIp": "192.168.1.45", "cacheHit": true, "responseTimeMs": 14, "bytesSent": 1048576}` (Dashboard lắng nghe để cập nhật biểu đồ HIT/MISS realtime)
 
 ---
 
@@ -100,10 +101,25 @@ EdgeNode gửi Datagram UTF-8 JSON mỗi **2 giây**:
   "timestamp": 1734840600000
 }
 ```
-Khi `UdpHeartbeatServer` nhận gói:
+Khi `UdpHeartbeatServer` nhận gói Heartbeat:
 1. Gọi `NodeDAO.updateHeartbeat(nodeId)` → đặt `status = 'ONLINE'`, `last_heartbeat = NOW()`.
 2. Gọi `MetricDAO.insert(...)` → lưu vào bảng `metrics`.
 3. Gọi `CdnWebSocketEndpoint.broadcast("METRIC_UPDATE", payload)`.
+4. Nếu `cpu > 90%` hoặc `latency > 200ms` → tạo cảnh báo `WARNING` (có cooldown **30 giây** mỗi node/loại cảnh báo để tránh spam) và broadcast `ALERT`.
+
+Gói UDP `ACCESS_LOG` (do `TrafficSimulator` gửi tới cổng `9001`):
+```json
+{
+  "type": "ACCESS_LOG",
+  "nodeId": 1,
+  "contentId": 1,
+  "clientIp": "192.168.1.45",
+  "cacheHit": true,
+  "responseTimeMs": 15,
+  "bytesSent": 1048576
+}
+```
+Khi nhận gói `ACCESS_LOG`, Server lưu vào bảng `access_logs` và broadcast sự kiện WebSocket `ACCESS_LOG`.
 
 ### 4.2. Phát hiện Node lỗi (`NodeHealthChecker`)
 - Chạy định kỳ mỗi **3 giây** bằng `ScheduledExecutorService`.

@@ -16,6 +16,7 @@ import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -27,12 +28,14 @@ public class UdpHeartbeatServer {
 
     private static final double CPU_WARNING_THRESHOLD = 90.0;
     private static final int LATENCY_WARNING_THRESHOLD_MS = 200;
+    private static final long WARNING_COOLDOWN_MS = 30_000L; // 30 giây mới lặp lại cảnh báo cùng loại cho 1 node
 
     private final int port;
     private final NodeDAO nodeDAO = new NodeDAO();
     private final MetricDAO metricDAO = new MetricDAO();
     private final AlertDAO alertDAO = new AlertDAO();
     private final AccessLogDAO accessLogDAO = new AccessLogDAO();
+    private final Map<String, Long> lastWarningSentAt = new ConcurrentHashMap<>();
     private final ExecutorService workerPool = Executors.newFixedThreadPool(8);
 
     private volatile boolean running;
@@ -102,19 +105,35 @@ public class UdpHeartbeatServer {
 
             CdnWebSocketEndpoint.broadcast("METRIC_UPDATE", wsData);
 
-            // Cảnh báo WARNING nếu CPU > 90% hoặc Latency > 200ms
+            // Cảnh báo WARNING nếu CPU > 90% hoặc Latency > 200ms (có cooldown 30s tránh spam)
             if (hb.cpu > CPU_WARNING_THRESHOLD) {
-                emitWarningAlert(hb.nodeId, nodeName, "CPU quá tải (" + hb.cpu + "%) trên " + nodeName);
+                emitWarningAlert(hb.nodeId, nodeName, "HIGH_CPU",
+                        "CPU quá tải (" + hb.cpu + "%) trên " + nodeName);
             }
             if (hb.latency > LATENCY_WARNING_THRESHOLD_MS) {
-                emitWarningAlert(hb.nodeId, nodeName, "Độ trễ cao (" + hb.latency + " ms) trên " + nodeName);
+                emitWarningAlert(hb.nodeId, nodeName, "HIGH_LATENCY",
+                        "Độ trễ cao (" + hb.latency + " ms) trên " + nodeName);
             }
         } catch (Exception e) {
             System.err.println("[UDP] Lỗi xử lý gói tin (" + json + "): " + e.getMessage());
         }
     }
 
-    private void emitWarningAlert(int nodeId, String nodeName, String message) {
+    private void emitWarningAlert(int nodeId, String nodeName, String alertType, String message) {
+        long now = System.currentTimeMillis();
+        String cooldownKey = nodeId + ":" + alertType;
+        boolean[] shouldEmit = {false};
+        lastWarningSentAt.compute(cooldownKey, (k, lastTime) -> {
+            if (lastTime == null || (now - lastTime) >= WARNING_COOLDOWN_MS) {
+                shouldEmit[0] = true;
+                return now;
+            }
+            return lastTime;
+        });
+        if (!shouldEmit[0]) {
+            return;
+        }
+
         try {
             long alertId = alertDAO.insert(nodeId, "WARNING", message);
             Map<String, Object> alertData = new LinkedHashMap<>();
@@ -134,14 +153,25 @@ public class UdpHeartbeatServer {
         if (payload == null || payload.nodeId <= 0 || payload.contentId <= 0) {
             return;
         }
+        String clientIp = payload.clientIp != null ? payload.clientIp : "127.0.0.1";
         AccessLog log = new AccessLog();
         log.setNodeId(payload.nodeId);
         log.setContentId(payload.contentId);
-        log.setClientIp(payload.clientIp != null ? payload.clientIp : "127.0.0.1");
+        log.setClientIp(clientIp);
         log.setCacheHit(payload.cacheHit);
         log.setResponseTimeMs(payload.responseTimeMs);
         log.setBytesSent(payload.bytesSent);
         accessLogDAO.insert(log);
+
+        // Đẩy sự kiện ACCESS_LOG qua WebSocket để Dashboard cập nhật biểu đồ HIT/MISS realtime
+        Map<String, Object> wsData = new LinkedHashMap<>();
+        wsData.put("nodeId", payload.nodeId);
+        wsData.put("contentId", payload.contentId);
+        wsData.put("clientIp", clientIp);
+        wsData.put("cacheHit", payload.cacheHit);
+        wsData.put("responseTimeMs", payload.responseTimeMs);
+        wsData.put("bytesSent", payload.bytesSent);
+        CdnWebSocketEndpoint.broadcast("ACCESS_LOG", wsData);
     }
 
     public void stop() {
