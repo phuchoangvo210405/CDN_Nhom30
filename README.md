@@ -13,7 +13,7 @@
 ```text
 CDN_Nhom30/
 ├── database/QuanLyCDN.sql   # Script CSDL chuẩn 3NF (9 bảng + dữ liệu mẫu)
-├── docs/CONTRACT.md         # Hợp đồng API, WebSocket & giao thức mạng cho 3 thành viên
+├── scripts/                 # Script test RBAC (test-backend-api.ps1) & mở 3 EdgeNode (run-3-nodes.bat)
 ├── Server/                  # Maven Web Application (chạy trên Apache Tomcat 10.1+)
 └── EdgeNode/                # Maven Java Application (mô phỏng các máy chủ biên CDN)
 ```
