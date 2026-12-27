@@ -1185,13 +1185,22 @@
             }
         });
 
-        // 3. SYNC_STATUS: cập nhật trạng thái đồng bộ file trên từng Edge Node
+        // 3. SYNC_STATUS: cập nhật trạng thái đồng bộ / xóa cache (PURGE) trên từng Edge Node
         wsClient.on("SYNC_STATUS", (d, envelope) => {
             if (!d || !d.contentId || !d.nodeId) return;
-            const item = state.contents.find((x) => x.content && x.content.contentId === d.contentId);
             const node = state.nodes.get(d.nodeId);
             const nodeName = node ? node.nodeName : `Node #${d.nodeId}`;
 
+            if (d.cacheStatus === "PURGED") {
+                showToast(
+                    "Đã xóa Cache trên EdgeNode",
+                    `${d.fileName || "Content #" + d.contentId} → ${nodeName}: PURGED`,
+                    "info"
+                );
+                return;
+            }
+
+            const item = state.contents.find((x) => x.content && x.content.contentId === d.contentId);
             if (item) {
                 if (!Array.isArray(item.cacheStatuses)) item.cacheStatuses = [];
                 const existingCache = item.cacheStatuses.find((c) => c.nodeId === d.nodeId);
@@ -1213,9 +1222,12 @@
             }
 
             const ok = d.cacheStatus === "SYNCED";
+            const gzipSuffix = (ok && d.originalLength > 0 && d.compressionSavedPercent !== undefined)
+                ? ` (GZIP tiết kiệm ${d.compressionSavedPercent}%)`
+                : "";
             showToast(
                 ok ? "Đồng bộ Cache thành công" : "Đồng bộ Cache thất bại",
-                `${d.fileName || "Content #" + d.contentId} → ${nodeName}: ${d.cacheStatus}`,
+                `${d.fileName || "Content #" + d.contentId} → ${nodeName}: ${d.cacheStatus}${gzipSuffix}`,
                 ok ? "success" : "danger"
             );
         });
